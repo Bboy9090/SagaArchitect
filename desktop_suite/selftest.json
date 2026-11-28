@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "app": "Phoenix Creator Bench",
+  "slug": "phoenix-creator-bench",
+  "os": "windows",
+  "html_bytes": 23671,
+  "icon_bundled": true,
+  "splash_bundled": true,
+  "health": {
+    "app": "Phoenix Creator Bench",
+    "entries": 1,
+    "ok": true
+  },
+  "verified_at": "2026-11-28T21:03:28.253922+00:00"
+}
