@@ -62,7 +62,7 @@ In the Vercel project dashboard, go to **Settings → Environment Variables** an
 | `RATE_LIMIT_PROVIDER` | Yes | Set to `upstash`. |
 | `RATE_LIMIT_URL` | Yes | Upstash Redis REST HTTPS URL. |
 | `RATE_LIMIT_TOKEN` | Yes | Upstash Redis REST token. |
-| `AI_PROVIDER` | Optional | `openai`, `gemini`, or `groq`. If unset, the first configured key is selected. |
+| `AI_PROVIDER` | Optional | `openai`, `gemini`, or `groq`. If unset, the first configured key is selected. `ollama` is accepted for local development only and is refused in production, staging, and preview. |
 | `OPENAI_API_KEY` | Optional | OpenAI credential. |
 | `GEMINI_API_KEY` | Optional | Google Gemini credential. |
 | `GROQ_API_KEY` | Optional | Groq credential. |
