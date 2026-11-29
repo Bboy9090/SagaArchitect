@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
+import { isProductionLikeGenerationEnvironment } from '@/lib/ai-generation-policy';
 
-export type AiProviderName = 'openai' | 'gemini' | 'groq';
+export type AiProviderName = 'openai' | 'gemini' | 'groq' | 'ollama';
 
 type ProviderConfig = {
   apiKey: string;
@@ -39,12 +40,23 @@ const PROVIDERS: Record<AiProviderName, () => ProviderConfig | null> = {
       model: process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-20b',
     };
   },
+  // Local, free inference via Ollama's OpenAI-compatible endpoint. Development only:
+  // it is never auto-selected and is refused in production-like environments, where
+  // end users cannot reach a developer's machine.
+  ollama: () => {
+    if (isProductionLikeGenerationEnvironment()) return null;
+    return {
+      apiKey: process.env.OLLAMA_API_KEY?.trim() || 'ollama',
+      baseURL: process.env.OLLAMA_BASE_URL?.trim() || 'http://127.0.0.1:11434/v1',
+      model: process.env.OLLAMA_MODEL?.trim() || 'dolphin3:8b',
+    };
+  },
 };
 
 function explicitProvider(): AiProviderName | null | undefined {
   const raw = process.env.AI_PROVIDER?.trim().toLowerCase();
   if (!raw) return undefined;
-  if (raw === 'openai' || raw === 'gemini' || raw === 'groq') return raw;
+  if (raw === 'openai' || raw === 'gemini' || raw === 'groq' || raw === 'ollama') return raw;
   return null;
 }
 
