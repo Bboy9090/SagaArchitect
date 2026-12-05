@@ -225,9 +225,14 @@ export async function OPTIONS() {
 export async function POST(req: NextRequest, { params }: RouteContext) {
   try {
     const { id } = await params;
-    const body: CanonBlockInput = await req.json();
+    let body: CanonBlockInput;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: 'Request body must be valid JSON' }, { status: 400 });
+    }
 
-    if (!body.universe) {
+    if (!body || typeof body !== 'object' || Array.isArray(body) || !body.universe || typeof body.universe !== 'object') {
       return NextResponse.json(
         { error: 'universe field is required' },
         { status: 400 },
@@ -243,10 +248,9 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
 
     return buildStoryContextResponse(id, body);
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('Story context error:', error);
     return NextResponse.json(
-      { error: 'Failed to build story context', detail: message },
+      { error: 'Failed to build story context' },
       { status: 500 },
     );
   }
