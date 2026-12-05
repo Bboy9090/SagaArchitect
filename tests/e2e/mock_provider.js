@@ -1,7 +1,8 @@
 // Local OpenAI-compatible mock. Mode is chosen per request via the focus prompt marker [[mode:X]].
-const http = require('http');
 const calls = [];
-http.createServer((req, res) => {
+(async () => {
+  const http = await import('node:http');
+  http.createServer((req, res) => {
   let b = ''; req.on('data', c => b += c); req.on('end', () => {
     const body = JSON.parse(b || '{}'); const prompt = body.messages?.[0]?.content || '';
     const mode = (prompt.match(/\[\[mode:(\w+)\]\]/) || [])[1] || 'ok';
@@ -15,4 +16,5 @@ http.createServer((req, res) => {
     if (mode === 'malformed') return reply('{not json');
     reply(JSON.stringify({ title: 'Mock Title', format: 'scene', content: 'MOCK STORY', featured_characters: [], featured_factions: [], featured_locations: [] }));
   });
-}).listen(9911, '127.0.0.1', () => console.log('mock provider on 9911'));
+  }).listen(9911, '127.0.0.1', () => console.log('mock provider on 9911'));
+})().catch(e => { console.error(e); process.exit(1); });

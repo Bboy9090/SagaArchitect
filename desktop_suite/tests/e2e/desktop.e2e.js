@@ -1,11 +1,11 @@
 // Run: python desktop_suite/tests/e2e/serve_desktop.py desktop_suite <empty-tmp-dir> & then node desktop.e2e.js <same-dir>
 // Synthetic store only (temp dir). Requires Flask and Playwright (Chromium).
-const { chromium } = require('playwright');
-const fs = require('fs'), path = require('path');
 const STORE = process.argv[2], BASE = 'http://127.0.0.1:8765/';
-const DB = path.join(STORE, 'universe_bible.json');
 const results = []; const ok = (n, c) => { results.push([c ? 'PASS' : 'FAIL', n]); if (!c) process.exitCode = 1; };
 (async () => {
+  const { chromium } = await import('playwright');
+  const fs = await import('node:fs'), path = await import('node:path');
+  const DB = path.join(STORE, 'universe_bible.json');
   const browser = await chromium.launch(); const page = await browser.newPage();
   const errors = []; page.on('pageerror', e => errors.push(String(e)));
   page.on('dialog', d => d.accept());

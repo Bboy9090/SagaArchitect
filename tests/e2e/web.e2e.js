@@ -1,10 +1,10 @@
 // Run: node tests/e2e/mock_provider.js & ; AI_PROVIDER=openai OPENAI_API_KEY=dummy-local-mock OPENAI_BASE_URL=http://127.0.0.1:9911/v1 APP_ENV=<development|staging> npx next dev -p 3100
 // then: node tests/e2e/web.e2e.js http://127.0.0.1:3100 <development|staging>+mock-provider. No paid provider calls: all completions hit the local mock.
-const { chromium, request } = require('playwright');
 const BASE = process.argv[2] || 'http://127.0.0.1:3100', LABEL = process.argv[3] || 'dev+mock-provider';
 const DEMO = 'demo-ashen-veil-001';
 const results = []; const ok = (n, c, extra = '') => { results.push([c ? 'PASS' : 'FAIL', `[${LABEL}] ${n} ${extra}`]); if (!c) process.exitCode = 1; };
 (async () => {
+  const { chromium } = await import('playwright');
   const browser = await chromium.launch(); const page = await browser.newPage();
   await page.goto(BASE + '/'); // same-origin browser context for fetch()
   const call = (url, init) => page.evaluate(async ([u, i]) => { const r = await fetch(u, i); let j = null; try { j = await r.json(); } catch {} return { s: r.status, h: r.headers.get('x-phoenix-generation-mode'), j }; }, [url, init || {}]);
