@@ -45,9 +45,16 @@ const PROVIDERS: Record<AiProviderName, () => ProviderConfig | null> = {
   // end users cannot reach a developer's machine.
   ollama: () => {
     if (isProductionLikeGenerationEnvironment()) return null;
+    const baseURL = process.env.OLLAMA_BASE_URL?.trim() || 'http://127.0.0.1:11434/v1';
+    try {
+      const parsed = new URL(baseURL);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    } catch {
+      return null;
+    }
     return {
       apiKey: process.env.OLLAMA_API_KEY?.trim() || 'ollama',
-      baseURL: process.env.OLLAMA_BASE_URL?.trim() || 'http://127.0.0.1:11434/v1',
+      baseURL,
       model: process.env.OLLAMA_MODEL?.trim() || 'dolphin3:8b',
     };
   },

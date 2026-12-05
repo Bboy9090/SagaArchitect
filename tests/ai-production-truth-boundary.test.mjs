@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -52,4 +53,31 @@ test('production readiness requires the live AI provider', () => {
   assert.match(source, /production-like environments do not return mock generation/);
   assert.match(source, /hasConfiguredAiProvider\(\)/);
   assert.match(source, /configuredAiProviderName\(\)/);
+});
+
+test('ollama provider stays development-only, never auto-selects, and rejects non-HTTP URLs', () => {
+  const provider = readFileSync('src/lib/ai-provider.ts', 'utf8');
+  assert.match(provider, /ollama:\s*\(\)\s*=>\s*\{\s*if\s*\(isProductionLikeGenerationEnvironment\(\)\)\s*return null;/s);
+  assert.match(provider, /for \(const provider of \['openai', 'gemini', 'groq'\] as const\)/);
+  assert.match(provider, /parsed\.protocol !== 'http:' && parsed\.protocol !== 'https:'/);
+
+  const prodCheck = spawnSync(process.execPath, ['scripts/check-env.mjs', '--production'], {
+    env: { ...process.env, AI_PROVIDER: 'ollama' },
+    encoding: 'utf8',
+  });
+  assert.equal(prodCheck.status, 1);
+  assert.match(prodCheck.stderr, /AI_PROVIDER=ollama is development-only/);
+
+  const badUrlCheck = spawnSync(process.execPath, ['scripts/check-env.mjs'], {
+    env: { ...process.env, APP_ENV: 'development', AI_PROVIDER: 'ollama', OLLAMA_BASE_URL: 'file:///etc/passwd' },
+    encoding: 'utf8',
+  });
+  assert.equal(badUrlCheck.status, 1);
+  assert.match(badUrlCheck.stderr, /OLLAMA_BASE_URL must be a valid HTTP or HTTPS URL/);
+
+  const devCheck = spawnSync(process.execPath, ['scripts/check-env.mjs'], {
+    env: { ...process.env, APP_ENV: 'development', AI_PROVIDER: 'ollama', OLLAMA_BASE_URL: 'http://127.0.0.1:11434/v1' },
+    encoding: 'utf8',
+  });
+  assert.equal(devCheck.status, 0, devCheck.stderr);
 });
