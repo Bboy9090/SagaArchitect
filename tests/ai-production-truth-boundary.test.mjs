@@ -61,23 +61,40 @@ test('ollama provider stays development-only, never auto-selects, and rejects no
   assert.match(provider, /for \(const provider of \['openai', 'gemini', 'groq'\] as const\)/);
   assert.match(provider, /parsed\.protocol !== 'http:' && parsed\.protocol !== 'https:'/);
 
+  // Isolate this fixture from CI's APP_ENV=test and test-auth flag.
+  // The child runs only the environment validator, not a provider or database.
+  const fixtureEnv = { APP_ENV: 'development', STORAGE_PROVIDER: 'local', RATE_LIMIT_PROVIDER: 'memory' };
+  if (process.platform === 'win32' && process.env.SystemRoot) fixtureEnv.SystemRoot = process.env.SystemRoot;
   const prodCheck = spawnSync(process.execPath, ['scripts/check-env.mjs', '--production'], {
-    env: { ...process.env, AI_PROVIDER: 'ollama' },
+    env: { ...fixtureEnv, AI_PROVIDER: 'ollama' },
     encoding: 'utf8',
   });
   assert.equal(prodCheck.status, 1);
   assert.match(prodCheck.stderr, /AI_PROVIDER=ollama is development-only/);
 
   const badUrlCheck = spawnSync(process.execPath, ['scripts/check-env.mjs'], {
-    env: { ...process.env, APP_ENV: 'development', AI_PROVIDER: 'ollama', OLLAMA_BASE_URL: 'file:///etc/passwd' },
+    env: { ...fixtureEnv, APP_ENV: 'development', AI_PROVIDER: 'ollama', OLLAMA_BASE_URL: 'file:///etc/passwd' },
     encoding: 'utf8',
   });
   assert.equal(badUrlCheck.status, 1);
   assert.match(badUrlCheck.stderr, /OLLAMA_BASE_URL must be a valid HTTP or HTTPS URL/);
 
   const devCheck = spawnSync(process.execPath, ['scripts/check-env.mjs'], {
-    env: { ...process.env, APP_ENV: 'development', AI_PROVIDER: 'ollama', OLLAMA_BASE_URL: 'http://127.0.0.1:11434/v1' },
+    env: { ...fixtureEnv, APP_ENV: 'development', AI_PROVIDER: 'ollama', OLLAMA_BASE_URL: 'http://127.0.0.1:11434/v1' },
     encoding: 'utf8',
   });
   assert.equal(devCheck.status, 0, devCheck.stderr);
+  for (const APP_ENV of ['staging', 'preview']) {
+    const blocked = spawnSync(process.execPath, ['scripts/check-env.mjs'], {
+      env: { ...fixtureEnv, APP_ENV, AI_PROVIDER: 'ollama' }, encoding: 'utf8',
+    });
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /AI_PROVIDER=ollama is development-only/);
+  }
+  const authGuard = spawnSync(process.execPath, ['scripts/check-env.mjs'], {
+    env: { ...fixtureEnv, AI_PROVIDER: 'ollama', ENABLE_TEST_AUTH_BYPASS: 'true' },
+    encoding: 'utf8',
+  });
+  assert.equal(authGuard.status, 1);
+  assert.match(authGuard.stderr, /ENABLE_TEST_AUTH_BYPASS may only be enabled when APP_ENV=test/);
 });
