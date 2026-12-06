@@ -172,7 +172,7 @@
     <button class="tab active" onclick="openTab('studio',this)">Universe Studio</button>
     <button class="tab" onclick="openTab('os',this)">OS Parity</button>
   </div>
-  <div class="os-pill" id="os-pill">WINDOWS EDITION</div>
+  <div class="os-pill" id="os-pill">HOST CHECK PENDING</div>
 </header>
 
 <section id="tab-studio" class="view active">
@@ -197,7 +197,7 @@
         <div style="display:flex;gap:8px;align-items:center;">
           <span id="word-count" style="font-size:11px;color:var(--muted);">0 words</span>
           <button class="btn danger" id="btn-delete" style="display:none;" onclick="deleteCurrent()">Delete</button>
-          <button class="btn" onclick="saveCurrent()">Save (Ctrl+S)</button>
+          <button class="btn" id="btn-save" onclick="saveCurrent()">Save (Ctrl+S)</button>
         </div>
       </div>
       <div class="pane-body">
@@ -253,6 +253,7 @@
         <span class="pane-title">Continuity &amp; Export</span>
       </div>
       <div class="pane-body">
+        <p id="record-status" role="status" aria-live="polite" style="font-size:11px;color:var(--muted);margin:0 0 8px;">Loading local records…</p>
         <div class="card">
           <label for="u-title">Universe Title</label>
           <div style="display:flex;gap:6px;">
@@ -304,8 +305,19 @@ let activeKind = 'All';
 let selectedId = null;
 
 function esc(s){
-  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
+let saving = false;
+let storeHealthy = false;
+function setStatus(msg){ document.getElementById('record-status').textContent = msg; }
+async function api(url, options){
+  const r = await fetch(url, options);
+  let d;
+  try { d = await r.json(); } catch(_) { throw new Error('Unreadable response (HTTP ' + r.status + ')'); }
+  if(!r.ok || d.ok === false) throw new Error(d.error || ('Request failed (HTTP ' + r.status + ')'));
+  return d;
+}
+function validBible(d){ return d && typeof d.universe === 'string' && Array.isArray(d.entries); }
 
 function toast(msg, isErr=false){
   const t = document.getElementById('toast');
@@ -363,7 +375,11 @@ function renderBinder(){
     </div>`).join('');
 }
 
-function selectEntry(id){
+let dirty = false;
+function discardOk(){ return !dirty || confirm('Discard unsaved changes in the editor?'); }
+document.addEventListener('input', ev => { if(ev.target && /^f-/.test(ev.target.id || '')) dirty = true; });
+function selectEntry(id, force){
+  if(!force && id !== selectedId && !discardOk()) return;
   selectedId = id;
   const e = (BIBLE.entries || []).find(x => x.id === id);
   if(!e) return;
@@ -377,10 +393,12 @@ function selectEntry(id){
   document.getElementById('f-relations').value = (e.relations || []).join(', ');
   document.getElementById('f-body').value = e.body || '';
   updateWordCount();
+  dirty = false;
   renderBinder();
 }
 
-function startNewEntry(){
+function startNewEntry(force){
+  if(!force && !discardOk()) return;
   selectedId = null;
   document.getElementById('editor-heading').textContent = 'New Canon Entity';
   document.getElementById('btn-delete').style.display = 'none';
@@ -392,6 +410,7 @@ function startNewEntry(){
   document.getElementById('f-relations').value = '';
   document.getElementById('f-body').value = '';
   updateWordCount();
+  dirty = false;
   renderBinder();
   document.getElementById('f-name').focus();
 }
@@ -433,23 +452,31 @@ function renderInspector(){
 }
 
 async function loadBible(){
-  const r = await fetch('/api/bible');
-  BIBLE = await r.json();
+  try{
+    const d = await api('/api/bible');
+    if(!validBible(d)) throw new Error('Invalid record response');
+    BIBLE = d; storeHealthy = true;
+    setStatus('Local records loaded. Desktop edition: local records only; full canon engine not integrated.');
+  }catch(err){
+    storeHealthy = false;
+    setStatus('Load failed: ' + err.message + ' — existing records were not reset and saving is blocked until reload succeeds.');
+    toast('Local records unavailable', true);
+  }
   renderKindFilters();
   renderBinder();
   renderInspector();
   if(selectedId && !(BIBLE.entries || []).some(e => e.id === selectedId)){
-    startNewEntry();
+    startNewEntry(true);
   }
 }
 
 async function saveUniverseMeta(){
   const universe = document.getElementById('u-title').value.trim();
   if(!universe) return toast('Universe title cannot be empty', true);
-  const r = await fetch('/api/bible/meta', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({universe}) });
-  const d = await r.json();
-  if(d.ok){ BIBLE = d.bible; renderInspector(); toast('Universe title saved'); }
-  else toast(d.error || 'Failed to save title', true);
+  try{
+    const d = await api('/api/bible/meta', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({universe}) });
+    BIBLE = d.bible; renderInspector(); toast('Universe title saved');
+  }catch(err){ toast('Title not saved: ' + err.message, true); }
 }
 
 async function saveCurrent(){
@@ -463,41 +490,51 @@ async function saveCurrent(){
     body: document.getElementById('f-body').value,
   };
   if(!payload.name) return toast('Entity name is required', true);
+  if(saving) return;
+  if(!storeHealthy) return toast('Local records unavailable — draft kept; fix the store and reload before saving.', true);
   const url = selectedId ? `/api/bible/${encodeURIComponent(selectedId)}` : '/api/bible';
   const method = selectedId ? 'PUT' : 'POST';
-  const r = await fetch(url, { method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
-  const d = await r.json();
-  if(!d.ok) return toast(d.error || 'Save failed', true);
+  saving = true; document.getElementById('btn-save').disabled = true;
+  let d;
+  try{
+    d = await api(url, { method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+    if(!d.entry || !validBible(d.bible)) throw new Error('No save receipt');
+  }catch(err){
+    setStatus('Save not confirmed: ' + err.message + ' — your draft is still in the editor.');
+    return toast('Save not confirmed — draft retained', true);
+  }finally{ saving = false; document.getElementById('btn-save').disabled = false; }
+  setStatus('Saved locally at ' + (d.entry.updated_at || 'now') + '.');
   BIBLE = d.bible;
   selectedId = d.entry.id;
   renderBinder();
   renderInspector();
-  selectEntry(selectedId);
+  selectEntry(selectedId, true);
   toast(method === 'POST' ? 'Canon entity created' : 'Canon entity updated');
 }
 
 async function deleteCurrent(){
   if(!selectedId) return;
-  const r = await fetch(`/api/bible/${encodeURIComponent(selectedId)}`, { method:'DELETE' });
-  const d = await r.json();
-  if(!d.ok) return toast(d.error || 'Delete failed', true);
+  if(!confirm('Delete this canon entry? This cannot be undone.')) return;
+  let d;
+  try{ d = await api(`/api/bible/${encodeURIComponent(selectedId)}`, { method:'DELETE' }); }
+  catch(err){ return toast('Delete failed: ' + err.message, true); }
   BIBLE = d.bible;
-  startNewEntry();
+  startNewEntry(true);
   renderInspector();
   toast('Entry deleted');
 }
 
 async function exportBible(fmt){
-  const r = await fetch('/api/export', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({format: fmt}) });
-  const d = await r.json();
-  if(!d.ok) return toast(d.error || 'Export failed', true);
+  let d;
+  try{ d = await api('/api/export', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({format: fmt}) }); }
+  catch(err){ document.getElementById('export-status').textContent = 'Export failed: ' + err.message; return toast('Export failed', true); }
   document.getElementById('export-status').innerHTML = `<span style="color:var(--ok);font-weight:700;">Exported ${d.bytes} bytes:</span><br>${esc(d.path)}`;
   toast(`Exported .${fmt} to disk`);
 }
 
 async function loadOsParity(){
   const p = await (await fetch('/api/platform')).json();
-  document.getElementById('os-pill').textContent = (p.os_label || 'WINDOWS').toUpperCase() + ' EDITION';
+  document.getElementById('os-pill').textContent = (p.os_label || 'UNKNOWN').toUpperCase() + ' EDITION';
   const caps = p.exclusive_capabilities || {};
   document.getElementById('os-grid').innerHTML = ['windows','macos','linux'].map(k=>`
     <div class="card">
@@ -517,7 +554,7 @@ window.addEventListener('keydown', e => {
 });
 
 loadBible();
-loadOsParity();
+loadOsParity().catch(()=>{ document.getElementById('os-pill').textContent = 'HOST UNAVAILABLE'; });
 </script>
 </body>
 </html>
