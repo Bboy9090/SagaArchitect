@@ -38,8 +38,20 @@ const rateLimitNamespace = value('RATE_LIMIT_NAMESPACE');
 const safeDatabaseSchema = /^[a-z][a-z0-9_]{2,62}$/;
 const safeRateLimitNamespace = /^[A-Za-z0-9][A-Za-z0-9:_-]{2,95}$/;
 
+const aiProvider = value('AI_PROVIDER')?.toLowerCase();
+const ollamaBaseUrl = value('OLLAMA_BASE_URL');
+
 if (!['local', 'supabase', 's3'].includes(storageProvider)) issues.push('STORAGE_PROVIDER must be local, supabase, or s3.');
 if (!['memory', 'redis', 'upstash'].includes(rateLimitProvider)) issues.push('RATE_LIMIT_PROVIDER must be memory, redis, or upstash.');
+if (aiProvider && !['openai', 'gemini', 'groq', 'ollama'].includes(aiProvider)) {
+  issues.push('AI_PROVIDER must be openai, gemini, groq, or ollama.');
+}
+if (productionLike && aiProvider === 'ollama') {
+  issues.push('AI_PROVIDER=ollama is development-only and forbidden in staging, preview, and production.');
+}
+if (ollamaBaseUrl && !isUrl(ollamaBaseUrl, ['http:', 'https:'])) {
+  issues.push('OLLAMA_BASE_URL must be a valid HTTP or HTTPS URL.');
+}
 if (testAuthBypassRequested && appEnv !== 'test') issues.push('ENABLE_TEST_AUTH_BYPASS may only be enabled when APP_ENV=test.');
 
 if (productionLike) {
