@@ -113,7 +113,7 @@ export function getAiProvider(): {
  * images endpoint qualify: OpenAI (gpt-image-1 by default) and Gemini (Imagen via its
  * OpenAI-compatible layer). Groq and Ollama have no image endpoint, so this returns null for them.
  */
-export function getAiImageProvider(): { client: OpenAI; model: string; provider: AiProviderName; returnsBase64ByDefault: boolean } | null {
+export function getAiImageProvider(): { client: OpenAI; model: string; provider: AiProviderName; returnsBase64ByDefault: boolean; quality?: 'low' | 'medium' | 'high' | 'auto' } | null {
   const provider = configuredAiProviderName();
   if (provider !== 'openai' && provider !== 'gemini') return null;
   const config = PROVIDERS[provider]();
@@ -126,6 +126,8 @@ export function getAiImageProvider(): { client: OpenAI; model: string; provider:
     model,
     // gpt-image-* always returns base64; older/other models need response_format=b64_json.
     returnsBase64ByDefault: model.startsWith('gpt-image'),
+    // Cost control for gpt-image models: OPENAI_IMAGE_QUALITY=low|medium|high|auto (unset = provider default).
+    quality: model.startsWith('gpt-image') ? imageQuality(process.env.OPENAI_IMAGE_QUALITY) : undefined,
     client: new OpenAI({ apiKey: config.apiKey, baseURL: config.baseURL, defaultHeaders: config.defaultHeaders }),
   };
 }
@@ -133,4 +135,9 @@ export function getAiImageProvider(): { client: OpenAI; model: string; provider:
 export function hasConfiguredAiImageProvider(): boolean {
   const provider = configuredAiProviderName();
   return provider === 'openai' || provider === 'gemini';
+}
+
+function imageQuality(raw: string | undefined): 'low' | 'medium' | 'high' | 'auto' | undefined {
+  const v = raw?.trim().toLowerCase();
+  return v === 'low' || v === 'medium' || v === 'high' || v === 'auto' ? v : undefined;
 }

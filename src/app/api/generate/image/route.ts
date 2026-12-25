@@ -37,6 +37,7 @@ export async function POST(req: NextRequest) {
       size: request.size,
       n: 1,
       ...(image.returnsBase64ByDefault ? {} : { response_format: 'b64_json' as const }),
+      ...(image.quality ? { quality: image.quality } : {}),
     });
     const first = result.data?.[0];
     let verified;
