@@ -1,5 +1,6 @@
 import type { Universe as Project, Character, Scene, StoryboardPanel, WritingDocument, WritingDocumentRevision } from './types';
 import type { PhoenixMediaDocument, PhoenixMediaDocumentKind } from './media-composition';
+import type { ProjectCanon } from './canon-db-mapping';
 import type { PhoenixStudioDocument, PhoenixStudioDocumentEnvelope, PhoenixStudioDocumentKind } from './studio-document';
 
 async function handleResponse<T>(res: Response): Promise<T> {
@@ -78,6 +79,15 @@ export async function dbDeleteCharacter(characterId: string): Promise<void> {
   if (!res.ok || !json.ok) {
     throw new Error(json.error || 'Failed to delete character');
   }
+}
+
+// CANON (read-only bible). Throws on failure — an outage must not look like an empty canon.
+export async function dbGetCanon(projectId: string): Promise<ProjectCanon> {
+  const res = await fetch(`/api/db/projects/${encodeURIComponent(projectId)}/canon`, { cache: 'no-store' });
+  let json: { ok?: boolean; data?: ProjectCanon; error?: string } = {};
+  try { json = await res.json(); } catch { /* handled below */ }
+  if (!res.ok || !json.ok || !json.data) throw new Error(json.error || `Canon request failed (HTTP ${res.status})`);
+  return json.data;
 }
 
 // SCENES
