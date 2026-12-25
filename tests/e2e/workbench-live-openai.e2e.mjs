@@ -3,6 +3,9 @@
 // Server: AI_PROVIDER=openai OPENAI_API_KEY=<real key or proxy placeholder> OPENAI_IMAGE_QUALITY=low \
 //         NEXTAUTH_SECRET=<s> npx next dev -p 3203
 // Run:    NEXTAUTH_SECRET=<s> node tests/e2e/workbench-live-openai.e2e.mjs http://127.0.0.1:3203 <out-dir>
+// Behind an HTTPS proxy (e.g. cloud containers) also start the server with NODE_USE_ENV_PROXY=1 (Node >= 22.21),
+// because Node's built-in fetch — used by the OpenAI SDK — ignores HTTPS_PROXY otherwise.
+// First live pass: 2026-12-25, 7/7 (gpt-image-2 low 1536x1024 + gpt-4o-mini lettering).
 import { createRequire } from 'node:module';
 import { encode } from 'next-auth/jwt';
 import fs from 'node:fs';
@@ -59,7 +62,7 @@ await page.click('button:has-text("Generate image")');
 await page.waitForFunction(() => /AI image placed|AI Image failed/.test(document.querySelector('[data-testid=wb-status]')?.textContent || ''), null, { timeout: 180000 });
 const imgStatus = await page.textContent('[data-testid=wb-status]');
 const imgMs = Date.now() - t0;
-ok('live OpenAI image generated and placed in panel 1', /AI image placed \(openai · gpt-image-1\)/.test(imgStatus) && await page.isVisible('text=Frame · Panel 1 (art)'), `${imgStatus} · ${imgMs} ms`);
+ok('live OpenAI image generated and placed in panel 1', /AI image placed \(openai · gpt-image-2\)/.test(imgStatus) && await page.isVisible('text=Frame · Panel 1 (art)'), `${imgStatus} · ${imgMs} ms`);
 const imgDims = await page.evaluate(() => {
   const imgs = [...document.images].filter(i => i.src.startsWith('data:image/png') || i.src.startsWith('data:image/jpeg') || i.src.startsWith('data:image/webp'));
   return imgs.map(i => [i.naturalWidth, i.naturalHeight]);

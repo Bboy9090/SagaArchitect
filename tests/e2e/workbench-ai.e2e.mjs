@@ -87,7 +87,7 @@ await page.waitForFunction(() => /AI provider: openai\. Lettering available\. Im
 ok('AI tab shows the real provider status', true);
 await page.fill('[aria-label="Image prompt"]', 'a rooftop at night with neon signs');
 await page.click('button:has-text("Generate image")');
-await waitStatus(/AI image placed \(openai · gpt-image-1\)/);
+await waitStatus(/AI image placed \(openai · gpt-image-2\)/);
 ok('AI Image (live path) adds a new layer', (await layers()).some(t => t.startsWith('Image · AI · a rooftop')));
 
 // AI Image → selected frame.

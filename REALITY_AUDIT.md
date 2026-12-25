@@ -35,11 +35,17 @@
 | Seeking exported WebM | REAL — AUTOMATED TESTED (Chromium + ffmpeg only) | Chromium `<video>`: duration 3.22 s, seek to 2.0 s in 122 ms; ffmpeg `-ss 2.0` decodes a frame |
 | Cloud canon (`GET /api/db/projects/[id]/canon`) | REAL — INTEGRATION TESTED (real PostgreSQL 16) | `tests/e2e/workbench-cloud-canon.e2e.mjs` 13/13: all six collections from migrated DB, NULL → '' (nothing invented), 401 anonymous, 403 other user, unknown project refused, Workbench cloud mode counts + card faction from Postgres; outage shown as an error (Playwright-injected HTTP 500, labelled simulation) |
 | Project save/load + validated project files | REAL — AUTOMATED TESTED | reload restore; invalid size and remote-image files rejected |
-| AI Image (`POST /api/generate/image`) | REAL — UNVERIFIED (live provider) / TEST FIXTURE verified | fixture: placement, 502 on non-image output and HTTP 500, 401, 400, 429 after 20/h. No live OpenAI/Gemini call made; Gemini image path never exercised. |
-| AI Letterer (`POST /api/generate/lettering`) incl. canon context | REAL — UNVERIFIED (live provider) / TEST FIXTURE verified | fixture: balloons per panel; prompt contains canon character + faction |
+| AI Image (`POST /api/generate/image`) | REAL — RUNTIME-VERIFIED with live OpenAI (Gemini UNVERIFIED) | 2026-12-25, `tests/e2e/workbench-live-openai.e2e.mjs` 7/7: `gpt-image-2`, quality low, 1536×1024, 2,904,408 bytes, 16.1 s, placed in panel 1, response `x-phoenix-generation-mode: live`. Fixture suite also covers 502 on non-image output and HTTP 500, 401, 400, 429. Gemini image path never exercised. |
+| AI Letterer (`POST /api/generate/lettering`) incl. canon context | REAL — RUNTIME-VERIFIED with live OpenAI (canon-in-prompt verified on fixture) | 2026-12-25 live: `gpt-4o-mini`, 8 items across 2 panels (caption, speech, thought, sfx) in 4.1 s, all placed as balloons. Canon context in the prompt verified against the fixture. |
 | AI without a provider | REAL — AUTOMATED TESTED | 503 `AI_PROVIDER_NOT_CONFIGURED`, no output, buttons disabled, `/api/workbench/ai-status` truthful |
 
 **Removed in this audit (were INVALID under the no-placeholder rule):** development-only MOCK image and `[MOCK]` lettering substitutes; unshipped system fonts (Impact, Arial Black, Comic Sans MS, Trebuchet MS, Courier New, Georgia, "Comic Neue" without the font file); font-dependent SVG `<text>` in stickers; video exports without a duration header.
+
+**Live OpenAI smoke test findings (2026-12-25):**
+- The previous default image model `gpt-image-1` is not offered to this OpenAI account (the account lists `gpt-image-2` and newer previews); the default is now `gpt-image-2`, overridable with `OPENAI_IMAGE_MODEL`.
+- `OPENAI_IMAGE_QUALITY` (low|medium|high|auto) added to cap image cost; the smoke test used `low`.
+- With up to 4 lettering items in one panel, auto-placed balloons can overlap; they need manual nudging (seen in the live run). Not yet fixed.
+- Container note (not an app defect): Node's built-in fetch ignores `HTTPS_PROXY`; in this cloud container the server had to run with `NODE_USE_ENV_PROXY=1` to reach OpenAI. The first attempt failed with "Connection error" before reaching OpenAI and the app correctly showed a 502 failure with nothing placed.
 
 **Known limitations (not hidden):**
 - Exported WebM has a duration header but no seek index (Cues); ffmpeg warns "Unknown-sized element". Seeking verified in Chromium's player and ffmpeg only; Firefox, Safari/QuickTime, VLC and mobile players untested.
