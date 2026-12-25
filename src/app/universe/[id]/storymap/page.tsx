@@ -6,9 +6,12 @@ import { Navigation } from '@/components/layout/Navigation';
 import { Header } from '@/components/layout/Header';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
-import { getArcs, getCharacters, getFactions, getLocations, getTimeline, getUniverseById } from '@/lib/storage';
+import { getArcs, getCharacters, getFactions, getLocations, getTimeline } from '@/lib/storage';
 import { buildStoryMapGraph, type StoryMapEdgeKind, type StoryMapNodeKind } from '@/lib/storymap-graph';
 import type { Character, Faction, Location, StoryArc, TimelineEvent } from '@/lib/types';
+import { resolveCanonAccess } from '@/lib/canon-access';
+import { CloudReadOnlyNotice } from '@/components/ui/CloudReadOnlyNotice';
+import { LoadErrorBanner } from '@/components/ui/LoadErrorBanner';
 
 interface StoryMapPageProps {
   params: Promise<{ id: string }>;
@@ -44,6 +47,9 @@ function nodeY(index: number, count: number, height: number) {
 export default function StoryMapPage({ params }: StoryMapPageProps) {
   const { id } = use(params);
   const router = useRouter();
+  const [cloudError, setCloudError] = useState('');
+  // Cloud projects: sections are shown read-only from the cloud canon.
+  const [readOnly, setReadOnly] = useState(false);
   const [characters, setCharacters] = useState<Character[]>([]);
   const [factions, setFactions] = useState<Faction[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
@@ -59,12 +65,11 @@ export default function StoryMapPage({ params }: StoryMapPageProps) {
   const [showUnresolved, setShowUnresolved] = useState(true);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const universe = getUniverseById(id);
-      if (!universe) {
-        router.push('/dashboard');
-        return;
-      }
+    const timer = window.setTimeout(async () => {
+      const access = await resolveCanonAccess(id);
+      if (access.kind === 'missing') { router.push('/dashboard'); return; }
+      if (access.kind === 'error') { setCloudError(access.message); setLoading(false); return; }
+      if (access.kind === 'cloud') { setReadOnly(true); setCharacters(access.canon.characters); setFactions(access.canon.factions); setLocations(access.canon.locations); setArcs(access.canon.story_arcs); setEvents(access.canon.timeline); setLoading(false); return; }
       setCharacters(getCharacters(id));
       setFactions(getFactions(id));
       setLocations(getLocations(id));
@@ -134,6 +139,12 @@ export default function StoryMapPage({ params }: StoryMapPageProps) {
     );
   }
 
+  if (cloudError) return (
+    <Navigation>
+      <LoadErrorBanner message={cloudError} />
+    </Navigation>
+  );
+
   return (
     <Navigation>
       <Header
@@ -150,6 +161,7 @@ export default function StoryMapPage({ params }: StoryMapPageProps) {
           </div>
         }
       />
+      {readOnly && <CloudReadOnlyNotice section="Canon entries" />}
 
       <div className="space-y-5 px-4 py-6 md:px-6">
         <section className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">

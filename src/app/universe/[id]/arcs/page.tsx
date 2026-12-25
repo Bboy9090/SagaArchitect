@@ -11,6 +11,11 @@ import { Modal } from '@/components/ui/Modal';
 import { Spinner } from '@/components/ui/Spinner';
 import { getArcs, saveArc, deleteArc, getUniverseById, getCharacters, getFactions } from '@/lib/storage';
 import type { StoryArc, ArcType } from '@/lib/types';
+import { resolveCanonAccess } from '@/lib/canon-access';
+import { CloudReadOnlyNotice } from '@/components/ui/CloudReadOnlyNotice';
+import { LoadErrorBanner } from '@/components/ui/LoadErrorBanner';
+import { GenerationErrorBanner, generationErrorMessage } from '@/components/ui/GenerationErrorBanner';
+import { requestGeneration, pickObject } from '@/lib/generation-client';
 
 const ARC_TYPE_CARDS: { type: ArcType; label: string; icon: string; desc: string }[] = [
   { type: 'trilogy', label: 'Trilogy Arc', icon: '📚', desc: 'Three-part saga spanning a complete world transformation' },
@@ -30,16 +35,22 @@ interface ArcsPageProps {
 export default function ArcsPage({ params }: ArcsPageProps) {
   const { id } = use(params);
   const router = useRouter();
+  const [cloudError, setCloudError] = useState('');
+  // Cloud projects: sections are shown read-only from the cloud canon.
+  const [readOnly, setReadOnly] = useState(false);
   const [arcs, setArcs] = useState<StoryArc[]>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [genError, setGenError] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [selectedArcType, setSelectedArcType] = useState<ArcType>('hero');
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      const u = getUniverseById(id);
-      if (!u) { router.push('/dashboard'); return; }
+    const timer = setTimeout(async () => {
+      const access = await resolveCanonAccess(id);
+      if (access.kind === 'missing') { router.push('/dashboard'); return; }
+      if (access.kind === 'error') { setCloudError(access.message); setLoading(false); return; }
+      if (access.kind === 'cloud') { setReadOnly(true); setArcs(access.canon.story_arcs); setLoading(false); return; }
       setArcs(getArcs(id));
       setLoading(false);
     }, 0);
@@ -60,25 +71,22 @@ export default function ArcsPage({ params }: ArcsPageProps) {
 
   const handleGenerate = async (arcType: ArcType) => {
     setGenerating(true);
+    setGenError('');
     try {
       const universe = getUniverseById(id);
       const characters = getCharacters(id);
       const factions = getFactions(id);
-      const res = await fetch('/api/generate/arc', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ universe, characters, factions, arcType }),
-      });
-      const data = await res.json();
-      if (data.arc) {
-        const newArc: StoryArc = {
-          ...data.arc,
-          id: crypto.randomUUID(),
-          universe_id: id,
-        };
-        saveArc(newArc);
-        setArcs(prev => [...prev, newArc]);
-      }
+      const generated = await requestGeneration(
+        '/api/generate/arc',
+        { universe, characters, factions, arcType },
+        pickObject<Omit<StoryArc, 'id' | 'universe_id'>>('arc'),
+        'story arc',
+      );
+      const newArc: StoryArc = { ...generated, id: crypto.randomUUID(), universe_id: id };
+      saveArc(newArc);
+      setArcs(prev => [...prev, newArc]);
+    } catch (err) {
+      setGenError(generationErrorMessage(err));
     } finally {
       setGenerating(false);
     }
@@ -92,21 +100,29 @@ export default function ArcsPage({ params }: ArcsPageProps) {
     </Navigation>
   );
 
+  if (cloudError) return (
+    <Navigation>
+      <LoadErrorBanner message={cloudError} />
+    </Navigation>
+  );
+
   return (
     <Navigation>
       <Header
         title="Arc Forge"
         subtitle={`${arcs.length} story arc${arcs.length !== 1 ? 's' : ''} in the canon`}
-        actions={
+        actions={readOnly ? undefined : (
           <Button variant="gold" size="sm" onClick={() => setShowForm(true)}>
             + Add Arc Manually
           </Button>
-        }
+        )}
       />
+      {readOnly && <CloudReadOnlyNotice section="Story arcs" />}
+      <GenerationErrorBanner message={genError} onDismiss={() => setGenError('')} />
 
       <div className="px-6 py-6">
         {/* Arc Type Generator */}
-        <div className="mb-8">
+        {!readOnly && <div className="mb-8">
           <h3 className="text-sm font-bold text-[#c9a84c] mb-4 uppercase tracking-widest">Generate a Story Arc</h3>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
             {ARC_TYPE_CARDS.map(at => (
@@ -132,7 +148,7 @@ export default function ArcsPage({ params }: ArcsPageProps) {
           >
             ✨ Generate {ARC_TYPE_CARDS.find(a => a.type === selectedArcType)?.label}
           </Button>
-        </div>
+        </div>}
 
         {/* Existing arcs */}
         {arcs.length > 0 && (
@@ -142,7 +158,7 @@ export default function ArcsPage({ params }: ArcsPageProps) {
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {arcs.map(arc => (
-                <ArcCard key={arc.id} arc={arc} onDelete={handleDelete} />
+                <ArcCard key={arc.id} arc={arc} onDelete={readOnly ? undefined : handleDelete} />
               ))}
             </div>
           </>

@@ -9,13 +9,15 @@ import { CharacterForm } from '@/components/character/CharacterForm';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Spinner } from '@/components/ui/Spinner';
-import { getCharacters, saveCharacter, deleteCharacter, saveCharacters, getUniverseById, getFactions } from '@/lib/storage';
+import { getCharacters, saveCharacter, deleteCharacter, saveCharacters, getUniverseById, getFactions, getLocations, getTimeline, getLoreRules, getArcs } from '@/lib/storage';
 import type { Character } from '@/lib/types';
 
 // Storage mode helper & client
 import { isDbMode } from '@/lib/storage-mode';
-import { dbGetCharacters, dbGetProject, dbSaveCharacter, dbDeleteCharacter } from '@/lib/db-client';
+import { dbGetCanon, dbGetCharacters, dbGetProject, dbSaveCharacter, dbDeleteCharacter } from '@/lib/db-client';
 import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
+import { GenerationErrorBanner, generationErrorMessage } from '@/components/ui/GenerationErrorBanner';
+import { requestGeneration, pickArray, appendGenerated } from '@/lib/generation-client';
 
 interface CharactersPageProps {
   params: Promise<{ id: string }>;
@@ -24,6 +26,7 @@ interface CharactersPageProps {
 export default function CharactersPage({ params }: CharactersPageProps) {
   const { id } = use(params);
   const [loadError, setLoadError] = useState('');
+  const [genError, setGenError] = useState('');
   const router = useRouter();
   const [characters, setCharacters] = useState<Character[]>([]);
   const [loading, setLoading] = useState(true);
@@ -86,32 +89,38 @@ export default function CharactersPage({ params }: CharactersPageProps) {
 
   const handleGenerate = async () => {
     setGenerating(true);
+    setGenError('');
     try {
-      const universe = getUniverseById(id);
-      const factions = getFactions(id);
-      const res = await fetch('/api/generate/characters', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ universe, factions }),
-      });
-      const data = await res.json();
-      if (data.characters) {
-        const newChars: Character[] = data.characters.map((c: Omit<Character, 'id' | 'universe_id'>) => ({
-          ...c,
-          id: crypto.randomUUID(),
-          universe_id: id,
-        }));
-        if (isDbMode()) {
-          for (const char of newChars) {
+      // Cloud projects: the project and its canon come from the database, not this browser.
+      const cloud = isDbMode();
+      const universe = cloud ? await dbGetProject(id) : getUniverseById(id);
+      const canon = cloud
+        ? await dbGetCanon(id)
+        : { characters, factions: getFactions(id), locations: getLocations(id), timeline: getTimeline(id), lore_rules: getLoreRules(id), story_arcs: getArcs(id) };
+      const generated = await requestGeneration(
+        '/api/generate/characters',
+        { universe, ...canon },
+        pickArray<Omit<Character, 'id' | 'universe_id'>>('characters'),
+        'characters',
+      );
+      const newChars: Character[] = generated.map(c => ({ ...c, id: crypto.randomUUID(), universe_id: id }));
+      if (isDbMode()) {
+        const saved: Character[] = [];
+        for (const char of newChars) {
+          try {
             await dbSaveCharacter(id, char);
+          } catch (err) {
+            setCharacters(prev => appendGenerated(prev, saved));
+            throw new Error(`Saved ${saved.length} of ${newChars.length} generated characters; saving the rest failed: ${loadErrorMessage(err)}`);
           }
-        } else {
-          saveCharacters(id, newChars);
+          saved.push(char);
         }
-        setCharacters(newChars);
+      } else {
+        saveCharacters(id, appendGenerated(getCharacters(id), newChars));
       }
+      setCharacters(prev => appendGenerated(prev, newChars));
     } catch (err) {
-      setLoadError(loadErrorMessage(err));
+      setGenError(generationErrorMessage(err));
     } finally {
       setGenerating(false);
     }
@@ -142,6 +151,7 @@ export default function CharactersPage({ params }: CharactersPageProps) {
         }
       />
       {loadError && <LoadErrorBanner message={loadError} />}
+      <GenerationErrorBanner message={genError} onDismiss={() => setGenError('')} />
 
       <div className="px-6 py-6">
         {characters.length === 0 ? (

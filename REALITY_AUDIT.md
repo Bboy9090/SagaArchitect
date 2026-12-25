@@ -16,6 +16,24 @@
 
 ---
 
+## Truthful AI generation and cloud canon pages (web app) — branch `fix/truthful-generation-20261225`
+
+**Audited:** 2026-12-25 · Chromium 158 on Linux · local PostgreSQL 16 (repo migrations, synthetic rows) · "live" provider = local OpenAI-compatible test fixture (`tests/e2e/mock_provider.js`), no paid API
+
+| Defect (pre-fix) | Classification before → after | Evidence |
+|---|---|---|
+| Without an AI provider (dev), canon generators returned built-in sample characters/factions/locations/timeline/arcs/stories and the pages **saved them as canon** | SIMULATED / MISREPRESENTED → REAL — INTEGRATION TESTED | `requestGeneration()` accepts only `x-phoenix-generation-mode: live`; e2e (no provider): refusal shown, Postgres 4 → 4, local storage unchanged |
+| Provider failures / 503 / 502 were ignored silently (button just stopped spinning) | INVALID → REAL — AUTOMATED TESTED | `tests/generation-client-truth.test.mjs` (server message + status surfaced, "Nothing was saved") |
+| New-world page invented a placeholder foundation ("… is a world shaped by …") on any API failure and let it be saved | PLACEHOLDER → REAL — INTEGRATION TESTED | e2e: failure step, "Continue without AI" saves empty foundation sections |
+| Generated characters (local), factions, timeline events and locations **replaced** all existing ones; cloud character list showed only the new ones until reload | INVALID (data loss) → REAL — INTEGRATION TESTED (characters cloud, factions local) / AUTOMATED TESTED (`appendGenerated`) | e2e: Kai Jax kept + 2 fixture characters (Postgres 2 → 4, survives reload); Old Guard kept + Fixture Faction |
+| Cloud-mode generation used this browser's (empty) canon as context | INVALID → REAL — INTEGRATION TESTED | e2e: request carries cloud project name, cloud factions, lore rules and characters |
+| Factions, Lore, Timeline, Arcs, Story Map redirected cloud projects to the dashboard | INVALID → REAL — INTEGRATION TESTED | e2e: each shows the cloud canon read-only (notice, no add/delete/generate controls) |
+| Project overview showed false 0 counts for cloud factions/locations/timeline/arcs/lore; offered local-only faction/location generation for cloud projects | MISLEADING → REAL — INTEGRATION TESTED | e2e: "Factions (1)" from cloud canon; faction Generate disabled |
+
+Live (fixture) e2e 14/14; no-provider e2e 7/7 (`tests/e2e/generation-truth.e2e.mjs`). Unit: `tests/generation-client-truth.test.mjs` 9/9 (static guards fail 3/3 on the previous code).
+
+**Not changed / still open:** editing factions/lore/timeline/arcs for cloud projects (read-only only); live OpenAI/Gemini runs of these canon generators (fixture only); production-like 503 path verified by unit test only; stories page and overview locations/timeline/lore generation not browser-tested; Writing Room stories remain browser-local for cloud projects.
+
 ## Truthful database loaders (web app) — branch `fix/truthful-db-loaders-20261225`
 
 **Audited:** 2026-12-25 · Chromium 158 on Linux · local PostgreSQL 16 (repo migrations, synthetic rows)

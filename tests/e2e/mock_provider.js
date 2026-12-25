@@ -38,6 +38,13 @@ const calls = [];
       const panels = (prompt.match(/^Panel \d+:/gm) || []).length || 1;
       return reply(JSON.stringify({ lettering: Array.from({ length: panels }, (_, i) => ({ panel: i + 1, kind: i === 0 ? 'caption' : 'speech', speaker: 'TESTER', text: `Mock provider line ${i + 1}` })) }));
     }
+    // Canon generators (truthful-generation e2e): fixture-labelled items, never real provider output.
+    if (prompt.includes('generate 5 compelling characters')) {
+      return reply(JSON.stringify({ characters: [1, 2].map(i => ({ name: `Fixture Character ${i}`, title: 'Fixture', role: 'supporting', motivations: 'm', fears: 'f', powers: 'p', weaknesses: 'w', arc_potential: 'a', status: 'alive', canon_status: 'draft', relationships: [] })) }));
+    }
+    if (prompt.includes('compelling factions')) {
+      return reply(JSON.stringify({ factions: [{ name: 'Fixture Faction', type: 'guild', ideology: 'fixture', goals: 'g', resources: 'r', leader: 'l', allies: [], enemies: [], secrets: 's', canon_status: 'draft' }] }));
+    }
     reply(JSON.stringify({ title: 'Mock Title', format: 'scene', content: 'MOCK STORY', featured_characters: [], featured_factions: [], featured_locations: [] }));
   });
   }).listen(9911, '127.0.0.1', () => console.log('mock provider on 9911'));
