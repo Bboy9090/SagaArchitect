@@ -1,0 +1,191 @@
+// Creator Workbench browser test (Playwright + Chromium). Synthetic data only.
+// Run: NEXTAUTH_SECRET=<test secret> npx next dev -p 3200   then
+//      NEXTAUTH_SECRET=<same> node tests/e2e/workbench.e2e.mjs http://127.0.0.1:3200 <out-dir>
+// It mints a local test session cookie with the dev server's own throwaway secret and seeds a
+// synthetic production in localStorage. No external services are contacted.
+import { createRequire } from 'node:module';
+import { encode } from 'next-auth/jwt';
+import fs from 'node:fs';
+import path from 'node:path';
+
+// Playwright may be installed globally (NODE_PATH); ESM imports ignore NODE_PATH, require does not.
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+const BASE = process.argv[2] || 'http://127.0.0.1:3200';
+const OUT = process.argv[3] || fs.mkdtempSync('/tmp/wb-e2e-');
+const SECRET = process.env.NEXTAUTH_SECRET;
+if (!SECRET) throw new Error('NEXTAUTH_SECRET (the dev server test secret) is required');
+const PID = 'wb-synthetic-1';
+const results = [];
+const ok = (name, cond, extra = '') => { results.push(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); if (!cond) process.exitCode = 1; };
+
+const project = { id: PID, name: 'Synthetic Saga', concept: '', genre: 'fantasy', tone: '', era: '', tech_level: '', magic_system: '', world_overview: '', creation_myth: '', themes: [], current_conflict: '', prophecy_hooks: [], created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' };
+
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1600, height: 1000 } });
+const token = await encode({ token: { sub: '00000000-0000-4000-8000-000000000001', email: 'synthetic@example.invalid', name: 'Synthetic' }, secret: SECRET });
+const host = new URL(BASE).hostname;
+await ctx.addCookies([{ name: 'next-auth.session-token', value: token, domain: host, path: '/', httpOnly: true, sameSite: 'Lax' }]);
+await ctx.addInitScript(([key, p]) => { if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify([p])); }, ['phoenix_projects', project]);
+const page = await ctx.newPage();
+const errors = [];
+page.on('pageerror', e => errors.push(String(e)));
+const waitStatus = (re, sel = 'wb-status', timeout = 30000) => page.waitForFunction(([s, src]) => new RegExp(src).test(document.querySelector(`[data-testid=${s}]`)?.textContent || ''), [sel, re.source], { timeout });
+
+await page.goto(`${BASE}/universe/${PID}/workbench`, { timeout: 120000 });
+await page.waitForSelector('[data-testid=wb-canvas]', { timeout: 120000 });
+ok('workbench route renders behind auth', await page.isVisible('text=Creator Workbench'));
+
+// Synthetic photo: blue→green gradient with a red "object" square at (180..240, 120..180).
+const photoB64 = await page.evaluate(() => {
+  const c = document.createElement('canvas'); c.width = 400; c.height = 300;
+  const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 400, 300);
+  gr.addColorStop(0, '#2a5bd7'); gr.addColorStop(1, '#3fbf7f'); g.fillStyle = gr; g.fillRect(0, 0, 400, 300);
+  g.fillStyle = '#ff0000'; g.fillRect(180, 120, 60, 60);
+  return c.toDataURL('image/png').split(',')[1];
+});
+const photo = path.join(OUT, 'synthetic-photo.png');
+fs.writeFileSync(photo, Buffer.from(photoB64, 'base64'));
+const notImage = path.join(OUT, 'notes.txt');
+fs.writeFileSync(notImage, 'not an image');
+
+const fileInput = label => page.locator(`label:has-text("${label}") input[type=file]`).first();
+
+// Negative: non-image as photo.
+await fileInput('Open photo…').setInputFiles(notImage);
+await waitStatus(/not an image/);
+ok('open photo rejects a non-image file', true);
+
+await fileInput('Open photo…').setInputFiles(photo);
+await waitStatus(/Opened synthetic-photo\.png \(400×300/);
+ok('open photo loads at native size', true);
+
+const pixel = (x, y) => page.evaluate(([x, y]) => Array.from(document.querySelector('[data-testid=wb-canvas]').getContext('2d').getImageData(x, y, 1, 1).data), [x, y]);
+const before = await pixel(210, 150);
+const corner = await pixel(20, 20);
+ok('red object present before Magic Erase', before[0] > 200 && before[1] < 40, before.join(','));
+
+// Magic Erase: paint across the square, then Erase.
+await page.getByRole('button', { name: 'Magic Erase', exact: true }).click();
+const box = await page.locator('[data-testid=wb-canvas]').boundingBox();
+const toScreen = (x, y) => [box.x + (x / 400) * box.width, box.y + (y / 300) * box.height];
+await page.locator('#wb-brush').fill('110');
+for (let y = 118; y <= 182; y += 8) {
+  const [sx, sy] = toScreen(176, y), [ex, ey] = toScreen(244, y);
+  await page.mouse.move(sx, sy); await page.mouse.down(); await page.mouse.move(ex, ey, { steps: 6 }); await page.mouse.up();
+}
+await page.getByRole('button', { name: 'Erase', exact: true }).click();
+await waitStatus(/Magic Erase filled [\d,]+ px \(texture\)/);
+// Mask overlay hides when leaving the Magic tool; inspect the picture with the select tool.
+await page.click('button:has-text("Select / move")');
+const after = await pixel(210, 150);
+const neighbour = await pixel(160, 150);
+ok('Magic Erase removed the red object', !(after[0] > 200 && after[1] < 60), `centre ${after.join(',')}`);
+ok('Magic Erase fill blends with surroundings', Math.abs(after[2] - neighbour[2]) < 60 && Math.abs(after[1] - neighbour[1]) < 60, `centre ${after.slice(0, 3)} vs left ${neighbour.slice(0, 3)}`);
+ok('pixels outside the erase area untouched', JSON.stringify(await pixel(20, 20)) === JSON.stringify(corner), corner.join(','));
+
+// Undo restores the object.
+await page.getByRole('button', { name: 'Undo', exact: true }).click();
+const undone = await pixel(210, 150);
+ok('Undo restores the erased object', undone[0] > 200 && undone[1] < 40, undone.join(','));
+
+// Looks.
+await page.click('button:has-text("Noir")');
+const noir = await pixel(30, 30);
+ok('Noir look renders greyscale', Math.abs(noir[0] - noir[1]) < 6 && Math.abs(noir[1] - noir[2]) < 6, noir.join(','));
+await page.click('button:has-text("Original")');
+
+// Comic: 2×2 on current canvas, then put art into panel 1.
+await page.getByRole('tab', { name: 'Comic', exact: true }).click();
+await page.selectOption('#wb-page', 'current');
+await page.click('button:has-text("2 × 2 grid")');
+await page.click('button:has-text("Apply page layout")');
+await waitStatus(/with 4 panels/);
+ok('comic layout creates 4 panel frames', (await page.locator('aside[aria-label="Layers and properties"] button:has-text("Frame ·")').count()) === 4);
+await page.click('aside[aria-label="Layers and properties"] button:has-text("Panel 1")');
+await fileInput('Fill selected frame…').setInputFiles(photo);
+await waitStatus(/Image placed in frame/);
+ok('art placed inside a selected panel', await page.isVisible('text=Frame · Panel 1 (art)'));
+
+// Lettering + stickers.
+await page.getByRole('tab', { name: 'Lettering', exact: true }).click();
+await page.click('button:has-text("Speech balloon")');
+await page.fill('#wb-text', 'Synthetic dialogue');
+ok('speech balloon added and editable', await page.isVisible('text=Balloon · Synthetic dialogue'));
+await page.click('button:has-text("SFX — impact")');
+await page.getByRole('tab', { name: 'Stickers', exact: true }).click();
+await page.click('button[aria-label="Add POW burst sticker"]');
+ok('sticker added as a layer', await page.isVisible('text=Image · POW burst'));
+await page.locator('[data-testid=wb-canvas]').screenshot({ path: path.join(OUT, 'workbench-comic.png') });
+await page.keyboard.press('Delete');
+ok('Delete key removes the selected layer', !(await page.isVisible('text=Image · POW burst')));
+
+// Export PNG.
+const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("Export PNG")')]);
+const pngPath = path.join(OUT, 'export.png'); await dl.saveAs(pngPath);
+const png = fs.readFileSync(pngPath);
+ok('PNG export is a real PNG', png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) && png.length > 1000, `${png.length} bytes`);
+
+// Save, reload, load.
+await page.getByRole('button', { name: 'Save', exact: true }).click();
+await waitStatus(/Saved in this browser/);
+await page.reload();
+await page.waitForSelector('[data-testid=wb-canvas]');
+await page.getByRole('button', { name: 'Load', exact: true }).click();
+await waitStatus(/Loaded project from this browser/);
+ok('saved project restores layers after reload', await page.isVisible('text=Balloon · Synthetic dialogue') && await page.isVisible('text=Frame · Panel 1 (art)'));
+
+// Negative: bad project file keeps current work.
+const badJson = path.join(OUT, 'bad-project.json');
+fs.writeFileSync(badJson, JSON.stringify({ format: 'phoenix-creator-workbench', doc: { width: 99999, height: 10, objects: [] }, base: null }));
+await fileInput('Open project…').setInputFiles(badJson);
+await waitStatus(/Could not load from bad-project\.json: Invalid canvas size\. Current work kept/);
+ok('invalid project file rejected, work kept', await page.isVisible('text=Balloon · Synthetic dialogue'));
+const evilJson = path.join(OUT, 'remote-image-project.json');
+fs.writeFileSync(evilJson, JSON.stringify({ format: 'phoenix-creator-workbench', doc: { width: 100, height: 100, objects: [{ id: 'x', kind: 'image', x: 0, y: 0, w: 10, h: 10, src: 'https://example.invalid/track.png', label: 'x' }] }, base: null }));
+await fileInput('Open project…').setInputFiles(evilJson);
+await waitStatus(/Image layers must be embedded images/);
+ok('project with remote image URL rejected', true);
+
+// Send to Motion: render a short motion comic.
+await page.click('button:has-text("Send to Motion")');
+await waitStatus(/Loaded page 400×300 with 4 panels/, 'motion-status');
+ok('page + panels handed to Motion', true);
+await page.locator('#mo-hold').fill('0.5');
+await page.locator('#mo-move').fill('0.3');
+await page.click('button:has-text("Export video") >> nth=0');
+await waitStatus(/Rendered [\d.]+ MB video\/webm/, 'motion-status', 60000);
+const motionStatus = await page.textContent('[data-testid=motion-status]');
+const [mdl] = await Promise.all([page.waitForEvent('download'), page.click('a:has-text("Download video")')]);
+const mPath = path.join(OUT, 'motion.webm'); await mdl.saveAs(mPath);
+const mBuf = fs.readFileSync(mPath);
+ok('motion comic exports a real WebM', mBuf.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && mBuf.length > 5000, `${mBuf.length} bytes · ${motionStatus}`);
+
+// Send to Video, add a still, trim, title, export.
+await page.click('button:has-text("Send to Video")');
+await waitStatus(/Added Motion comic/, 'video-status');
+await page.locator('section:has([data-testid=video-canvas]) label:has-text("Add clips") input').setInputFiles(photo);
+await waitStatus(/Added synthetic-photo\.png \(3\.0 s\)/, 'video-status');
+await page.fill('[aria-label="Duration for synthetic-photo.png"]', '1.5');
+await page.click('button:has-text("+ Title")');
+await page.fill('[aria-label="Title text"]', 'THE END');
+await page.fill('[aria-label="Out point for Motion comic"]', '2');
+ok('trim updates timeline length', (await page.textContent('section:has([data-testid=video-canvas])')).includes('/ 3.5 s'));
+await page.click('section:has([data-testid=video-canvas]) button:has-text("Export video")');
+await waitStatus(/Exported [\d.]+ MB video\/webm · 3\.5 s/, 'video-status', 60000);
+const [vdl] = await Promise.all([page.waitForEvent('download'), page.click('a:has-text("Download video") >> nth=1')]);
+const vPath = path.join(OUT, 'edit.webm'); await vdl.saveAs(vPath);
+const vBuf = fs.readFileSync(vPath);
+ok('video edit exports a real WebM', vBuf.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && vBuf.length > 5000, `${vBuf.length} bytes`);
+
+// Cards (last: replaces the canvas).
+await page.getByRole('tab', { name: 'Picture · Comic · Cards', exact: true }).click();
+await page.getByRole('tab', { name: 'Cards', exact: true }).click();
+await page.click('button:has-text("Trading card")');
+ok('trading card template sets 750×1050 canvas', await page.isVisible('text=Canvas 750×1050'));
+await page.screenshot({ path: path.join(OUT, 'workbench-card.png') });
+
+ok('no uncaught page errors', errors.length === 0, errors.join(' | '));
+console.log(`browser: chromium ${browser.version()}`);
+results.forEach(r => console.log(r));
+await browser.close();

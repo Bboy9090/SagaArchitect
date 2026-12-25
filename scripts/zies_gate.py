@@ -7,6 +7,7 @@ Exits non-zero if ANY mandatory integrity check fails:
      hardcoded mock hosts, unweighted LUFS fake formulas).
   3. Negative & Known-Answer behavioral verification of platform_exclusive.py (nonexistent file MUST fail,
      SHA-256 MUST match known FIPS 180-4 test vector "abc").
+  2b. Creator Workbench scan: no placeholder AI output, no unshipped fonts, no font-dependent SVG text.
   4. If Sonic_codex ITU-R BS.1770-4 DSP module is present, verifies known-answer 1 kHz sine wave reference
      (-20 dBFS peak -> -23.01 ± 0.15 LUFS) and pure silence -> None (no null-to-zero substitution).
 """
@@ -36,6 +37,23 @@ FORBIDDEN_PATTERNS = [
 ]
 
 
+WORKBENCH_PATHS = [
+    "src/lib/workbench",
+    "src/components/workbench",
+    "src/app/universe/[id]/workbench",
+    "src/app/api/generate/image/route.ts",
+    "src/app/api/generate/lettering/route.ts",
+    "src/app/api/workbench",
+]
+
+WORKBENCH_FORBIDDEN = [
+    (r"mockGenerationResponse|mockImageDataUrl|mockLettering", "Placeholder/mock AI output wired into a Workbench production path"),
+    (r"\[MOCK\]|MOCK IMAGE", "Placeholder AI content in Workbench production code"),
+    (r"Impact|Arial Black|Comic Sans MS|Trebuchet MS|Courier New|Georgia", "Unshipped system font referenced (missing material) — use FONT_DISPLAY / FONT_DIALOGUE"),
+    (r"<text[\s>]", "SVG <text> in Workbench art depends on fonts an <img> cannot load — outline the glyphs"),
+]
+
+
 def main() -> int:
     failures: list[str] = []
 
@@ -52,6 +70,21 @@ def main() -> int:
                 for pat, reason in FORBIDDEN_PATTERNS:
                     if re.search(pat, txt):
                         failures.append(f"ZIES violation in {f.relative_to(REPO_DIR)}: {reason}")
+
+    # 2b. Creator Workbench anti-placeholder / missing-material scan (web app).
+    #     AI routes must never return substitute output; canvas text must use shipped fonts only.
+    for rel in WORKBENCH_PATHS:
+        base = REPO_DIR / rel
+        files = [base] if base.is_file() else (list(base.rglob("*")) if base.exists() else [])
+        for f in files:
+            if f.is_file() and f.suffix in (".ts", ".tsx"):
+                txt = f.read_text(encoding="utf-8", errors="ignore")
+                for pat, reason in WORKBENCH_FORBIDDEN:
+                    if re.search(pat, txt):
+                        failures.append(f"ZIES violation in {f.relative_to(REPO_DIR)}: {reason}")
+    for pkg in ("@fontsource/bangers", "@fontsource/comic-neue"):
+        if not (REPO_DIR / "node_modules" / pkg).exists() and (REPO_DIR / "node_modules").exists():
+            failures.append(f"Missing shipped Workbench font package: {pkg} (run npm ci)")
 
     # 3. Known-Answer & Negative behavioral tests on platform_exclusive.py
     if (SUITE_DIR / "platform_exclusive.py").exists():
