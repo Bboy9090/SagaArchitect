@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildPanelTour, sampleCamera, viewRect } from '@/lib/workbench/timeline';
+import { readingHold } from '@/lib/workbench/ai';
 import type { MotionSource } from './model';
 
 const OUT_W = 1280, OUT_H = 720;
@@ -27,6 +28,7 @@ export function MotionPanel({ source, onSendToVideo }: { source: MotionSource | 
   const [hold, setHold] = useState(2.2);
   const [move, setMove] = useState(0.8);
   const [push, setPush] = useState(1.06);
+  const [autoTiming, setAutoTiming] = useState(true);
   const [aspect, setAspect] = useState<'16:9' | '9:16' | '1:1'>('16:9');
   const [status, setStatus] = useState('Build a page in the Picture tab, then press “Send to Motion”.');
   const [output, setOutput] = useState<{ url: string; size: number; duration: number } | null>(null);
@@ -42,8 +44,10 @@ export function MotionPanel({ source, onSendToVideo }: { source: MotionSource | 
       const a = r.w / r.h;
       return a > outAspect ? { x: r.x, y: r.y + r.h / 2 - r.w / outAspect / 2, w: r.w, h: r.w / outAspect } : { x: r.x + r.w / 2 - r.h * outAspect / 2, y: r.y, w: r.h * outAspect, h: r.h };
     });
-    return buildPanelTour(panels, source.width, source.height, { hold, move, push });
-  }, [source, hold, move, push, dims]);
+    const words = source.panelWords ?? [];
+    const holds = autoTiming && words.some(n => n > 0) ? panels.map((_, i) => Math.max(hold, readingHold(words[i] ?? 0))) : undefined;
+    return buildPanelTour(panels, source.width, source.height, { hold, move, push, holds });
+  }, [source, hold, move, push, dims, autoTiming]);
   const duration = keys.length ? keys[keys.length - 1].t : 0;
 
   useEffect(() => {
@@ -162,7 +166,8 @@ export function MotionPanel({ source, onSendToVideo }: { source: MotionSource | 
             <option value="1:1">Square 1080×1080</option>
           </select>
         </div>
-        <div><label className={label} htmlFor="mo-hold">Hold per panel {hold.toFixed(1)} s</label><input id="mo-hold" type="range" min={0.5} max={8} step={0.1} value={hold} onChange={e => setHold(Number(e.target.value))} className="w-full" disabled={playing || recording} /></div>
+        <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={autoTiming} onChange={e => setAutoTiming(e.target.checked)} disabled={playing || recording} /> Auto-time panels by their dialogue (reading speed)</label>
+        <div><label className={label} htmlFor="mo-hold">{autoTiming ? 'Minimum hold' : 'Hold per panel'} {hold.toFixed(1)} s</label><input id="mo-hold" type="range" min={0.5} max={8} step={0.1} value={hold} onChange={e => setHold(Number(e.target.value))} className="w-full" disabled={playing || recording} /></div>
         <div><label className={label} htmlFor="mo-move">Camera move {move.toFixed(1)} s</label><input id="mo-move" type="range" min={0.2} max={3} step={0.1} value={move} onChange={e => setMove(Number(e.target.value))} className="w-full" disabled={playing || recording} /></div>
         <div><label className={label} htmlFor="mo-push">Push-in {Math.round((push - 1) * 100)}%</label><input id="mo-push" type="range" min={1} max={1.3} step={0.01} value={push} onChange={e => setPush(Number(e.target.value))} className="w-full" disabled={playing || recording} /></div>
         <p className="text-[11px] text-slate-500">Export records in real time in this browser (WebM). For layered parallax, character swaps and audio sync use the full Motion studio.</p>

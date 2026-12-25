@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { inpaint, dilateMask, type InpaintMode } from '@/lib/workbench/inpaint';
+import { IMAGE_STYLES, floodSelect, wordCount, type ImageSize, type LetteringSuggestion } from '@/lib/workbench/ai';
 import {
   CARD_TEMPLATES,
   COMIC_LAYOUTS,
@@ -27,8 +28,23 @@ import {
   type WbObject,
 } from './model';
 
-type Tool = 'select' | 'brush' | 'eraser' | 'magic';
-type Side = 'picture' | 'comic' | 'letter' | 'stickers' | 'cards';
+type Tool = 'select' | 'brush' | 'eraser' | 'magic' | 'wand';
+type Side = 'picture' | 'ai' | 'comic' | 'letter' | 'stickers' | 'cards';
+type AiMode = 'live' | 'mock';
+
+/** POST JSON to a workbench AI route; reports whether the answer was live or a labelled mock. */
+async function callAi<T>(url: string, body: unknown): Promise<{ data: T; mode: AiMode }> {
+  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  let data: Record<string, unknown> = {};
+  try { data = await res.json(); } catch { /* handled below */ }
+  if (!res.ok) throw new Error(typeof data.error === 'string' ? `${data.error}${data.code ? ` (${data.code})` : ''}` : `Request failed (HTTP ${res.status})`);
+  return { data: data as T, mode: res.headers.get('x-phoenix-generation-mode') === 'mock' ? 'mock' : 'live' };
+}
+
+function readingOrder<T extends { x: number; y: number; h: number }>(items: T[]): T[] {
+  // Rows top-to-bottom (panels whose tops are within half a panel height share a row), then left-to-right.
+  return [...items].sort((a, b) => (Math.abs(a.y - b.y) < Math.min(a.h, b.h) * 0.5 ? 0 : a.y - b.y) || a.x - b.x);
+}
 
 const MAX_SIDE = 4096;
 const HISTORY_LIMIT = 20;
@@ -106,6 +122,17 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
   const [comicLayout, setComicLayout] = useState('grid-6');
   const [gutter, setGutter] = useState(24);
   const [comicPage, setComicPage] = useState<'current' | 'us-comic' | 'manga' | 'webtoon'>('us-comic');
+  const [wandTolerance, setWandTolerance] = useState(32);
+  const [wandContiguous, setWandContiguous] = useState(true);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiStyle, setAiStyle] = useState('comic-ink');
+  const [aiSize, setAiSize] = useState<ImageSize>('1024x1024');
+  const [aiTarget, setAiTarget] = useState<'layer' | 'frame' | 'picture'>('layer');
+  const [aiBusy, setAiBusy] = useState<null | 'image' | 'letter'>(null);
+  const [premise, setPremise] = useState('');
+  const [tone, setTone] = useState('');
+  const [panelNotes, setPanelNotes] = useState<Record<string, string>>({});
+  const [suggestions, setSuggestions] = useState<{ items: LetteringSuggestion[]; mode: AiMode } | null>(null);
 
   const ensureCanvases = useCallback((w: number, h: number, fill: string | null) => {
     if (!baseRef.current) baseRef.current = document.createElement('canvas');
@@ -144,7 +171,7 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
       bctx.fillStyle = '#ffffff';
       bctx.fillRect(0, 0, doc.width, doc.height);
     }
-    renderDoc(ctx, doc, { base: baseRef.current, mask: tool === 'magic' ? maskRef.current : null, selectedId: tool === 'select' ? selectedId : null, images: getImage });
+    renderDoc(ctx, doc, { base: baseRef.current, mask: tool === 'magic' || tool === 'wand' ? maskRef.current : null, selectedId: tool === 'select' ? selectedId : null, images: getImage });
   }, [doc, selectedId, tick, tool, getImage]);
 
   const snapshot = useCallback((): Snapshot => {
@@ -228,6 +255,7 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
     if (busy) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const p = toCanvas(e);
+    if (tool === 'wand') { wandSelect(p.x, p.y, e.shiftKey); return; }
     if (tool !== 'select') {
       if (tool !== 'magic') pushHistory();
       dragRef.current = { mode: 'paint', ox: p.x, oy: p.y, start: null, last: p };
@@ -496,9 +524,104 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
     setStatus('Project file downloaded.');
   };
 
+  /** Magic Wand: colour-similar selection into the Magic Erase mask (Shift adds to it). */
+  const wandSelect = (x: number, y: number, add: boolean) => {
+    const base = baseRef.current, mask = maskRef.current;
+    if (!base || !mask) return;
+    const w = base.width, h = base.height;
+    const sel = floodSelect(base.getContext('2d')!.getImageData(0, 0, w, h).data, w, h, x, y, wandTolerance, wandContiguous);
+    const mctx = mask.getContext('2d')!;
+    const md = add ? mctx.getImageData(0, 0, w, h) : mctx.createImageData(w, h);
+    let n = 0;
+    for (let i = 0; i < sel.length; i++) if (sel[i]) { md.data[i * 4] = 255; md.data[i * 4 + 1] = 31; md.data[i * 4 + 2] = 107; md.data[i * 4 + 3] = 255; n++; }
+    mctx.putImageData(md, 0, 0);
+    setHasMask(n > 0 || add);
+    setTick(t => t + 1);
+    setStatus(`Magic Wand selected ${n.toLocaleString()} px (tolerance ${wandTolerance}${wandContiguous ? ', connected' : ', everywhere'}). Shift-click adds. Press Erase to remove it.`);
+  };
+
+  const framesInOrder = () => readingOrder(doc.objects.filter((o): o is Extract<WbObject, { kind: 'frame' }> => o.kind === 'frame' && (o.w < doc.width * 0.98 || o.h < doc.height * 0.98)));
+
+  const generateImage = async () => {
+    const sel = doc.objects.find(o => o.id === selectedId);
+    if (aiTarget === 'frame' && (!sel || sel.kind !== 'frame')) { setStatus('Select a panel or art frame first (Layers list or click it), then generate.'); return; }
+    setAiBusy('image');
+    setStatus('Generating image…');
+    try {
+      const { data, mode } = await callAi<{ image: string; provider?: string; model?: string; note?: string }>('/api/generate/image', { prompt: aiPrompt, style: aiStyle, size: aiSize });
+      if (typeof data.image !== 'string' || !/^data:image\/(png|jpeg|webp|svg\+xml)[;,]/.test(data.image)) throw new Error('No image returned');
+      const img = await loadImage(data.image);
+      imagesRef.current.set(data.image, img);
+      pushHistory();
+      if (aiTarget === 'frame' && sel && sel.kind === 'frame') patchObject(sel.id, { imageSrc: data.image });
+      else if (aiTarget === 'picture') {
+        const bctx = baseRef.current!.getContext('2d')!;
+        const s = Math.max(doc.width / img.naturalWidth, doc.height / img.naturalHeight);
+        bctx.drawImage(img, (doc.width - img.naturalWidth * s) / 2, (doc.height - img.naturalHeight * s) / 2, img.naturalWidth * s, img.naturalHeight * s);
+        setTick(t => t + 1);
+      } else {
+        const s = Math.min(1, (Math.min(doc.width, doc.height) * 0.7) / Math.max(img.naturalWidth, img.naturalHeight));
+        const o: WbObject = { id: newId('ai'), kind: 'image', x: (doc.width - img.naturalWidth * s) / 2, y: (doc.height - img.naturalHeight * s) / 2, w: img.naturalWidth * s, h: img.naturalHeight * s, src: data.image, label: `AI · ${aiPrompt.slice(0, 24)}` };
+        setDoc(d => ({ ...d, objects: [...d.objects, o] }));
+        setSelectedId(o.id);
+      }
+      setStatus(mode === 'mock'
+        ? `MOCK placeholder placed — ${data.note ?? 'no AI image provider configured'}. Configure OpenAI or Gemini for real images.`
+        : `AI image placed (${data.provider} · ${data.model}). Ctrl+Z to undo.`);
+    } catch (err) {
+      setStatus('AI Image failed: ' + (err as Error).message + '. Nothing was changed.');
+    } finally { setAiBusy(null); }
+  };
+
+  const generateLettering = async () => {
+    const frames = framesInOrder();
+    const panels = frames.length ? frames.map(f => ({ description: panelNotes[f.id] ?? '' })) : [{ description: panelNotes.page ?? '' }];
+    setAiBusy('letter');
+    setStatus('Writing lettering…');
+    try {
+      const { data, mode } = await callAi<{ lettering: LetteringSuggestion[] }>('/api/generate/lettering', { panels, premise, tone });
+      if (!Array.isArray(data.lettering)) throw new Error('No lettering returned');
+      setSuggestions({ items: data.lettering, mode });
+      setStatus(mode === 'mock' ? `MOCK lettering (no AI provider configured): ${data.lettering.length} placeholder lines.` : `AI wrote ${data.lettering.length} lettering items — review, then Place all.`);
+    } catch (err) {
+      setStatus('AI Letterer failed: ' + (err as Error).message);
+    } finally { setAiBusy(null); }
+  };
+
+  const placeSuggestions = () => {
+    if (!suggestions) return;
+    const frames = framesInOrder();
+    const panelRect = (n: number) => frames[n - 1] ?? { x: 0, y: 0, w: doc.width, h: doc.height };
+    const presetFor: Record<string, string> = { speech: 'speech', thought: 'thought', shout: 'shout', whisper: 'whisper', caption: 'caption', radio: 'radio', sfx: 'sfx-pow' };
+    const counts = new Map<number, number>();
+    const objs: WbObject[] = [];
+    for (const sgg of suggestions.items) {
+      const r = panelRect(sgg.panel);
+      const k = counts.get(sgg.panel) ?? 0;
+      counts.set(sgg.panel, k + 1);
+      const scale = Math.max(0.35, r.w / 1200);
+      const isCap = sgg.kind === 'caption', isSfx = sgg.kind === 'sfx';
+      const w = Math.min(r.w * (isCap ? 0.62 : 0.5), isSfx ? r.w * 0.45 : r.w * 0.55);
+      const h = Math.min(r.h * (isCap ? 0.16 : 0.24), r.h * 0.3);
+      const x = isCap ? r.x + r.w * 0.03 : isSfx ? r.x + r.w * 0.5 - w / 2 : r.x + (k % 2 ? r.w * 0.47 : r.w * 0.04);
+      const y = isCap ? r.y + r.h * 0.03 : isSfx ? r.y + r.h * 0.62 : r.y + r.h * (0.06 + 0.26 * Math.floor(k / 2)) + (k % 2 ? r.h * 0.12 : 0);
+      const tail = isCap || isSfx ? null : { x: Math.min(r.x + r.w - 4, x + w * 0.5), y: Math.min(r.y + r.h - 4, y + h + r.h * 0.18) };
+      objs.push({ id: newId('balloon'), kind: 'balloon', x, y: Math.min(y, r.y + r.h - h), w, h, presetId: presetFor[sgg.kind] ?? 'speech', text: sgg.text, fontSize: Math.max(10, Math.round((isSfx ? 64 : isCap ? 20 : 22) * scale * 1.6)), tail });
+    }
+    pushHistory();
+    setDoc(d => ({ ...d, objects: [...d.objects, ...objs] }));
+    setStatus(`Placed ${objs.length} balloons${suggestions.mode === 'mock' ? ' (MOCK text — replace before publishing)' : ''}. Drag to adjust; edit text on the right.`);
+    setSuggestions(null);
+  };
+
   const sendToMotion = () => {
     const url = flatten().toDataURL('image/jpeg', 0.92);
-    onSendToMotion({ url, width: doc.width, height: doc.height, panels: frameRects(doc).filter(r => r.w < doc.width * 0.98 || r.h < doc.height * 0.98), title: 'Workbench page' });
+    onSendToMotion({ url, width: doc.width, height: doc.height, panels: readingOrder(frameRects(doc).filter(r => r.w < doc.width * 0.98 || r.h < doc.height * 0.98)).map(r => ({ x: r.x, y: r.y, w: r.w, h: r.h })), title: 'Workbench page',
+      panelWords: readingOrder(frameRects(doc).filter(r => r.w < doc.width * 0.98 || r.h < doc.height * 0.98)).map(r => doc.objects.reduce((n, o) => {
+        if (o.kind !== 'balloon') return n;
+        const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+        return cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h ? n + wordCount(o.text) : n;
+      }, 0)) });
   };
 
   const selected = doc.objects.find(o => o.id === selectedId) ?? null;
@@ -511,9 +634,9 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
       {/* Left: tools and libraries */}
       <aside className="space-y-3 rounded-2xl border border-white/10 bg-[#0b1020] p-3" aria-label="Tools">
         <div className="flex flex-wrap gap-1.5" role="tablist">
-          {(['picture', 'comic', 'letter', 'stickers', 'cards'] as Side[]).map(s => (
+          {(['picture', 'ai', 'comic', 'letter', 'stickers', 'cards'] as Side[]).map(s => (
             <button key={s} role="tab" aria-selected={side === s} className={side === s ? btnOn : btn} onClick={() => setSide(s)}>
-              {{ picture: 'Picture', comic: 'Comic', letter: 'Lettering', stickers: 'Stickers', cards: 'Cards' }[s]}
+              {{ picture: 'Picture', ai: 'AI', comic: 'Comic', letter: 'Lettering', stickers: 'Stickers', cards: 'Cards' }[s]}
             </button>
           ))}
         </div>
@@ -521,22 +644,30 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
         {side === 'picture' && (
           <div className="space-y-3">
             <div className="flex flex-wrap gap-1.5">
-              {(['select', 'brush', 'eraser', 'magic'] as Tool[]).map(t => (
+              {(['select', 'brush', 'eraser', 'magic', 'wand'] as Tool[]).map(t => (
                 <button key={t} className={tool === t ? btnOn : btn} onClick={() => setTool(t)} aria-pressed={tool === t}>
-                  {{ select: 'Select / move', brush: 'Brush', eraser: 'Eraser', magic: 'Magic Erase' }[t]}
+                  {{ select: 'Select / move', brush: 'Brush', eraser: 'Eraser', magic: 'Magic Erase', wand: 'Magic Wand' }[t]}
                 </button>
               ))}
             </div>
-            {tool !== 'select' && (
+            {tool !== 'select' && tool !== 'wand' && (
               <div>
                 <label className={label} htmlFor="wb-brush">Brush size {brushSize}</label>
                 <input id="wb-brush" type="range" min={2} max={160} value={brushSize} onChange={e => setBrushSize(Number(e.target.value))} className="w-full" />
                 {tool === 'brush' && <input aria-label="Brush colour" type="color" value={brushColor} onChange={e => setBrushColor(e.target.value)} className="mt-2 h-8 w-full" />}
               </div>
             )}
-            {tool === 'magic' && (
+            {tool === 'wand' && (
+              <div className="space-y-2 rounded-xl border border-cyan-400/30 bg-cyan-500/10 p-2.5 text-xs text-cyan-100">
+                <p>Click an area to select similar colours (on-device, colour-based). Shift-click adds.</p>
+                <label className={label} htmlFor="wb-tol">Tolerance {wandTolerance}</label>
+                <input id="wb-tol" type="range" min={0} max={120} value={wandTolerance} onChange={e => setWandTolerance(Number(e.target.value))} className="w-full" />
+                <label className="flex items-center gap-2"><input type="checkbox" checked={wandContiguous} onChange={e => setWandContiguous(e.target.checked)} /> Connected area only</label>
+              </div>
+            )}
+            {(tool === 'magic' || tool === 'wand') && (
               <div className="rounded-xl border border-fuchsia-400/30 bg-fuchsia-500/10 p-2.5 text-xs text-fuchsia-100">
-                <p className="mb-2">Paint over what you want gone, then press Erase. Runs on this device; no upload.</p>
+                <p className="mb-2">{tool === 'wand' ? 'Selection shows in pink.' : 'Paint over what you want gone.'} Then press Erase. Runs on this device; no upload.</p>
                 <div className="mb-2 flex gap-1.5">
                   <button className={magicMode === 'texture' ? btnOn : btn} onClick={() => setMagicMode('texture')}>Texture</button>
                   <button className={magicMode === 'smooth' ? btnOn : btn} onClick={() => setMagicMode('smooth')}>Smooth</button>
@@ -607,6 +738,46 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
                 <img src={stickerDataUrl(s)} alt="" className="h-10 w-10" />
               </button>
             ))}
+          </div>
+        )}
+
+        {side === 'ai' && (
+          <div className="space-y-4 text-xs">
+            <div className="space-y-2 rounded-xl border border-violet-400/30 bg-violet-500/10 p-2.5">
+              <p className="font-black text-violet-100">AI Image</p>
+              <textarea aria-label="Image prompt" rows={3} maxLength={1000} placeholder="A rain-soaked rooftop at night, neon signs, a hooded figure looking down…" value={aiPrompt} onChange={e => setAiPrompt(e.target.value)} className="w-full rounded-lg bg-white/5 p-2 text-sm text-white" />
+              <div className="flex flex-wrap gap-1">
+                {IMAGE_STYLES.map(st => <button key={st.id} className={aiStyle === st.id ? btnOn : btn} onClick={() => setAiStyle(st.id)}>{st.label}</button>)}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <select aria-label="Image shape" value={aiSize} onChange={e => setAiSize(e.target.value as ImageSize)} className="rounded-lg bg-white/5 p-1.5 text-white">
+                  <option value="1024x1024">Square</option><option value="1536x1024">Landscape</option><option value="1024x1536">Portrait</option>
+                </select>
+                <select aria-label="Place generated image" value={aiTarget} onChange={e => setAiTarget(e.target.value as typeof aiTarget)} className="rounded-lg bg-white/5 p-1.5 text-white">
+                  <option value="layer">New layer</option><option value="frame">Selected frame</option><option value="picture">Whole picture</option>
+                </select>
+              </div>
+              <button className="w-full rounded-lg bg-violet-500 px-3 py-2 font-black text-white disabled:opacity-40" disabled={aiBusy !== null || aiPrompt.trim().length < 3} onClick={() => void generateImage()}>{aiBusy === 'image' ? 'Generating…' : 'Generate image'}</button>
+            </div>
+            <div className="space-y-2 rounded-xl border border-amber-400/30 bg-amber-500/10 p-2.5">
+              <p className="font-black text-amber-100">AI Letterer</p>
+              <textarea aria-label="Scene premise" rows={2} maxLength={2000} placeholder="What happens on this page?" value={premise} onChange={e => setPremise(e.target.value)} className="w-full rounded-lg bg-white/5 p-2 text-sm text-white" />
+              <input aria-label="Tone" placeholder="Tone (e.g. tense, funny, noir)" value={tone} onChange={e => setTone(e.target.value)} className="w-full rounded-lg bg-white/5 p-1.5 text-white" />
+              {(framesInOrder().length ? framesInOrder().map((f, i) => ({ id: f.id, n: i + 1 })) : [{ id: 'page', n: 1 }]).map(({ id, n }) => (
+                <input key={id} aria-label={`Panel ${n} description`} placeholder={`Panel ${n}: what's shown?`} value={panelNotes[id] ?? ''} onChange={e => setPanelNotes(pn => ({ ...pn, [id]: e.target.value }))} className="w-full rounded-lg bg-white/5 p-1.5 text-white" />
+              ))}
+              <button className="w-full rounded-lg bg-amber-500 px-3 py-2 font-black text-black disabled:opacity-40" disabled={aiBusy !== null} onClick={() => void generateLettering()}>{aiBusy === 'letter' ? 'Writing…' : 'Write lettering'}</button>
+              {suggestions && (
+                <div className="space-y-1">
+                  {suggestions.mode === 'mock' && <p className="font-bold text-pink-300">MOCK — no AI provider configured</p>}
+                  <ol className="max-h-40 space-y-1 overflow-auto">
+                    {suggestions.items.map((sg, i) => <li key={i} className="text-amber-50/90"><b>P{sg.panel}</b> · {sg.kind}{sg.speaker ? ` · ${sg.speaker}` : ''}: {sg.text}</li>)}
+                  </ol>
+                  <div className="flex gap-1.5"><button className={btnOn} onClick={placeSuggestions}>Place all</button><button className={btn} onClick={() => setSuggestions(null)}>Discard</button></div>
+                </div>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-500">AI tools use this production&apos;s configured AI provider, need you signed in, and are rate-limited. Without a provider you get clearly marked MOCK output in development only.</p>
           </div>
         )}
 

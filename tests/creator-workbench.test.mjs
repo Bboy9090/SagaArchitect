@@ -149,3 +149,65 @@ test('video sequence: trim, locate, split, reorder, titles', () => {
   assert.equal(T.activeTitles([{ id: 't', text: 'Hi', start: 1, end: 2, position: 'top' }], 1.5).length, 1);
   assert.equal(T.activeTitles([{ id: 't', text: '  ', start: 1, end: 2, position: 'top' }], 1.5).length, 0);
 });
+
+const A = await import('../src/lib/workbench/ai.ts');
+
+test('AI letterer: request validation, prompt and strict output parsing', () => {
+  assert.throws(() => A.parseLetteringRequest(null), /JSON object/);
+  assert.throws(() => A.parseLetteringRequest({ panels: [] }), /At least one/);
+  assert.throws(() => A.parseLetteringRequest({ panels: Array(25).fill({}) }), /At most 24/);
+  assert.throws(() => A.parseLetteringRequest({ panels: [{}], premise: '  ' }), /Describe/);
+  const req = A.parseLetteringRequest({ panels: [{ description: 'Hero on roof' }, { description: 'x'.repeat(900) }], premise: 'Chase', tone: 'tense' });
+  assert.equal(req.panels[1].description.length, 600);
+  const prompt = A.buildLetteringPrompt(req);
+  assert.match(prompt, /Panel 1: Hero on roof/); assert.match(prompt, /Tone: tense/); assert.match(prompt, /"lettering"/);
+  const out = A.parseLetteringOutput(JSON.stringify({ lettering: [
+    { panel: 1, kind: 'speech', speaker: 'KAI', text: '  Move!  ' },
+    { panel: 1, kind: 'laser', text: 'unknown kind becomes speech' },
+    { panel: 3, kind: 'speech', text: 'out of range dropped' },
+    { panel: 2, kind: 'sfx', text: '' },
+    { panel: 2, kind: 'sfx', text: 'KRAK' },
+  ] }), 2);
+  assert.deepEqual(out.map(o => [o.panel, o.kind, o.text]), [[1, 'speech', 'Move!'], [1, 'speech', 'unknown kind becomes speech'], [2, 'sfx', 'KRAK']]);
+  assert.throws(() => A.parseLetteringOutput('not json', 2), /invalid JSON/);
+  assert.throws(() => A.parseLetteringOutput('{"lettering":[{"panel":9,"text":"x"}]}', 2), /no usable/);
+  const many = A.parseLetteringOutput(JSON.stringify({ lettering: Array(10).fill({ panel: 1, kind: 'speech', text: 'a' }) }), 1);
+  assert.equal(many.length, 4);
+  assert.ok(A.mockLettering(req).every(l => l.text.startsWith('[MOCK]')));
+});
+
+test('AI image: request validation, style prompt, output verification, labelled mock', () => {
+  assert.throws(() => A.parseImageRequest({ prompt: 'hi' }), /at least 3/);
+  assert.throws(() => A.parseImageRequest({ prompt: 'x'.repeat(1001) }), /too long/);
+  const r = A.parseImageRequest({ prompt: ' a  cat ', size: '999x999', style: 'nope' });
+  assert.deepEqual(r, { prompt: 'a cat', size: '1024x1024', style: 'none' });
+  assert.match(A.buildImagePrompt({ ...r, style: 'manga' }), /^a cat\. Style: black and white manga/);
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Array(40).fill(0)]).toString('base64');
+  assert.equal(A.verifyImageBase64(png).mime, 'image/png');
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, ...Array(40).fill(1)]).toString('base64');
+  assert.equal(A.verifyImageBase64(jpg).mime, 'image/jpeg');
+  assert.throws(() => A.verifyImageBase64(Buffer.from('<svg onload=alert(1)>' + ' '.repeat(40)).toString('base64')), /unsupported/);
+  assert.throws(() => A.verifyImageBase64(undefined), /no image/);
+  assert.throws(() => A.verifyImageBase64(png, 10), /size limit/);
+  const mock = A.mockImageDataUrl({ prompt: '<script>x</script>', size: '1536x1024', style: 'none' });
+  const svgText = Buffer.from(mock.split(',')[1], 'base64').toString('utf8');
+  assert.match(svgText, /MOCK IMAGE/); assert.match(svgText, /width="1536"/);
+  assert.ok(!svgText.includes('<script>'), 'prompt must be escaped');
+});
+
+test('magic wand flood select and reading-time holds', () => {
+  const w = 10, h = 4, d = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) { const x = i % w; const v = x < 4 || x > 7 ? 200 : 20; d.set([v, v, v, 255], i * 4); }
+  const m = A.floodSelect(d, w, h, 0, 0, 10, true);
+  assert.equal(m.reduce((a, b) => a + b, 0), 16); // left block only
+  const all = A.floodSelect(d, w, h, 0, 0, 10, false);
+  assert.equal(all.reduce((a, b) => a + b, 0), 24); // both bright blocks
+  assert.equal(A.floodSelect(d, w, h, -1, 0, 10).reduce((a, b) => a + b, 0), 0);
+  assert.equal(A.readingHold(0), 1.5);
+  assert.equal(A.readingHold(33), 8);
+  assert.equal(A.readingHold(10), 4.2);
+  assert.equal(A.wordCount('  one two  three '), 3);
+  const tour = T.buildPanelTour([{ x: 0, y: 0, w: 10, h: 10 }, { x: 10, y: 0, w: 10, h: 10 }], 20, 10, { establish: 1, move: 1, hold: 2, holds: [5] });
+  assert.equal(tour[3].t - tour[2].t, 5); // panel 1 uses its own hold
+  assert.equal(tour[5].t - tour[4].t, 2); // panel 2 falls back to default
+});

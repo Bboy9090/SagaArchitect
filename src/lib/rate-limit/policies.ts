@@ -11,6 +11,8 @@ export const RATE_LIMIT_POLICIES = {
   restorePreflight: { name: 'restore-preflight', limit: 20, windowMs: 60 * 60 * 1000 },
   restore: { name: 'restore', limit: 5, windowMs: 60 * 60 * 1000 },
   canonScan: { name: 'canon-scan', limit: 30, windowMs: 60 * 60 * 1000 },
+  aiLettering: { name: 'ai-lettering', limit: 60, windowMs: 60 * 60 * 1000 },
+  aiImage: { name: 'ai-image', limit: 20, windowMs: 60 * 60 * 1000 },
 } as const satisfies Record<string, RateLimitPolicy>;
 
 export type RateLimitPolicyName = keyof typeof RATE_LIMIT_POLICIES;

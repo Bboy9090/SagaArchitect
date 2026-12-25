@@ -107,3 +107,30 @@ export function getAiProvider(): {
     }),
   };
 }
+
+/**
+ * Image generation uses the same selected provider. Only providers with an OpenAI-compatible
+ * images endpoint qualify: OpenAI (gpt-image-1 by default) and Gemini (Imagen via its
+ * OpenAI-compatible layer). Groq and Ollama have no image endpoint, so this returns null for them.
+ */
+export function getAiImageProvider(): { client: OpenAI; model: string; provider: AiProviderName; returnsBase64ByDefault: boolean } | null {
+  const provider = configuredAiProviderName();
+  if (provider !== 'openai' && provider !== 'gemini') return null;
+  const config = PROVIDERS[provider]();
+  if (!config) return null;
+  const model = provider === 'openai'
+    ? process.env.OPENAI_IMAGE_MODEL?.trim() || 'gpt-image-1'
+    : process.env.GEMINI_IMAGE_MODEL?.trim() || 'imagen-3.0-generate-002';
+  return {
+    provider,
+    model,
+    // gpt-image-* always returns base64; older/other models need response_format=b64_json.
+    returnsBase64ByDefault: model.startsWith('gpt-image'),
+    client: new OpenAI({ apiKey: config.apiKey, baseURL: config.baseURL, defaultHeaders: config.defaultHeaders }),
+  };
+}
+
+export function hasConfiguredAiImageProvider(): boolean {
+  const provider = configuredAiProviderName();
+  return provider === 'openai' || provider === 'gemini';
+}

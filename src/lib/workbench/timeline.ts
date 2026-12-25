@@ -50,7 +50,7 @@ export function fitZoom(rect: Rect, pageW: number, pageH: number, padding = 0.06
  * Auto-direct a motion comic: establish the full page, then for each panel move in,
  * hold, and drift slightly (a gentle Ken Burns push), ending on the full page.
  */
-export function buildPanelTour(panels: Rect[], pageW: number, pageH: number, opts: { establish?: number; move?: number; hold?: number; push?: number } = {}): CameraKey[] {
+export function buildPanelTour(panels: Rect[], pageW: number, pageH: number, opts: { establish?: number; move?: number; hold?: number; push?: number; holds?: number[] } = {}): CameraKey[] {
   const establish = opts.establish ?? 1.5, move = opts.move ?? 0.8, hold = opts.hold ?? 2.2, push = opts.push ?? 1.06;
   const keys: CameraKey[] = [];
   let t = 0;
@@ -58,11 +58,12 @@ export function buildPanelTour(panels: Rect[], pageW: number, pageH: number, opt
   keys.push({ t, ...full, easing: 'hold' });
   t += establish;
   keys.push({ t, ...full, easing: 'easeInOut' });
-  for (const r of panels) {
+  for (const [i, r] of panels.entries()) {
     const z = fitZoom(r, pageW, pageH);
+    const panelHold = opts.holds && Number.isFinite(opts.holds[i]) && opts.holds[i] > 0 ? opts.holds[i] : hold;
     t += move;
     keys.push({ t, cx: r.x + r.w / 2, cy: r.y + r.h / 2, zoom: z, easing: 'linear' });
-    t += hold;
+    t += panelHold;
     keys.push({ t, cx: r.x + r.w / 2, cy: r.y + r.h / 2, zoom: z * push, easing: 'easeInOut' });
   }
   t += move;

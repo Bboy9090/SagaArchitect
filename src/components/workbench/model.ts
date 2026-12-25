@@ -17,7 +17,7 @@ export type WbObject = FrameObj | GutterObj | ImageObj | TextObj | BalloonObj;
 
 export interface WbDoc { width: number; height: number; objects: WbObject[]; adjustments: Adjustments; }
 
-export interface MotionSource { url: string; width: number; height: number; panels: Rect[]; title: string; }
+export interface MotionSource { url: string; width: number; height: number; panels: Rect[]; title: string; panelWords?: number[]; }
 
 let counter = 0;
 export function newId(prefix: string): string {
