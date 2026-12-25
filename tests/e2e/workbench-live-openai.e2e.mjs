@@ -81,7 +81,7 @@ ok('live OpenAI lettering returned usable items', /AI wrote \d+ lettering items/
 const lettering = await page.locator('ol li').allTextContents();
 if (/AI wrote/.test(letStatus)) {
   await page.click('button:has-text("Place all")');
-  await waitStatus(/Placed \d+ balloons\./);
+  await waitStatus(/Placed \d+ balloons without overlaps/);
 }
 const balloons = (await page.locator('aside[aria-label="Layers and properties"] button').allTextContents()).filter(t => t.startsWith('Balloon ·'));
 ok('live lettering placed as balloons in the page', balloons.length >= 2, `${balloons.length} balloons`);

@@ -20,6 +20,19 @@ const calls = [];
       const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
       return res.end(JSON.stringify({ created: 0, data: [{ b64_json: png, revised_prompt: 'mock revised: ' + String(body.prompt).slice(0, 40) }] }));
     }
+    // [[mode:replay8]]: the exact 8 items gpt-4o-mini returned in the 2026-12-25 live run (2 panels).
+    if (mode === 'replay8' && prompt.includes('professional comic letterer')) {
+      return reply(JSON.stringify({ lettering: [
+        { panel: 1, kind: 'caption', speaker: '', text: 'The cityscape blurs beneath him...' },
+        { panel: 1, kind: 'sfx', speaker: '', text: 'THUD!' },
+        { panel: 1, kind: 'thought', speaker: '', text: 'Gotta keep moving!' },
+        { panel: 1, kind: 'speech', speaker: 'COURIER', text: 'Too close! I can’t let them catch me!' },
+        { panel: 2, kind: 'speech', speaker: 'HOODED STRANGER', text: 'This way! Trust me!' },
+        { panel: 2, kind: 'thought', speaker: '', text: 'Who is this?' },
+        { panel: 2, kind: 'sfx', speaker: '', text: 'SWISH!' },
+        { panel: 2, kind: 'speech', speaker: 'COURIER', text: 'Why should I?' },
+      ] }));
+    }
     // Creator Workbench AI Letterer: one speech line per panel listed in the prompt.
     if (prompt.includes('professional comic letterer')) {
       const panels = (prompt.match(/^Panel \d+:/gm) || []).length || 1;

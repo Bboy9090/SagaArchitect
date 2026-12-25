@@ -116,7 +116,7 @@ for (let i = 1; i <= 4; i++) await page.fill(`[aria-label="Panel ${i} descriptio
 await page.click('button:has-text("Write lettering")');
 await waitStatus(/AI wrote 4 lettering items/);
 await page.click('button:has-text("Place all")');
-await waitStatus(/Placed 4 balloons\./);
+await waitStatus(/Placed 4 balloons without overlaps/);
 const balloonLayers = (await layers()).filter(t => t.startsWith('Balloon · Mock provider line'));
 ok('AI Letterer places one balloon per panel', balloonLayers.length === 4, balloonLayers.join(' | '));
 const calls = await (await fetch('http://127.0.0.1:9911/__calls')).json();
@@ -140,23 +140,40 @@ await page.getByRole('button', { name: 'Brush', exact: true }).click();
 await page.locator('#wb-brush').fill('60');
 const box = await page.locator('[data-testid=wb-canvas]').boundingBox();
 const at = (x, y) => [box.x + (x / 1600) * box.width, box.y + (y / 1200) * box.height];
-// Inside panel 3 (bottom-left), away from balloons.
-await page.mouse.move(...at(300, 1000)); await page.mouse.down(); await page.mouse.move(...at(420, 1000), { steps: 8 }); await page.mouse.up();
+// Inside panel 3 (bottom-left), in the band below its balloon and right of the tail.
+await page.mouse.move(...at(500, 1100)); await page.mouse.down(); await page.mouse.move(...at(620, 1100), { steps: 8 }); await page.mouse.up();
 const px = (x, y) => page.evaluate(([x, y]) => Array.from(document.querySelector('[data-testid=wb-canvas]').getContext('2d').getImageData(x, y, 1, 1).data), [x, y]);
-const blob = await px(360, 1000);
+const blob = await px(560, 1100);
 ok('brush stroke painted', blob[0] < 60, blob.join(','));
 await page.getByRole('button', { name: 'Magic Wand', exact: true }).click();
-await page.mouse.click(...at(360, 1000));
+await page.mouse.click(...at(560, 1100));
 await waitStatus(/Magic Wand selected [\d,]+ px/);
 const sel = Number((await page.textContent('[data-testid=wb-status]')).match(/selected ([\d,]+) px/)[1].replace(/,/g, ''));
 ok('Magic Wand selects just the stroke', sel > 2000 && sel < 60000, `${sel} px`);
 await page.getByRole('button', { name: 'Erase', exact: true }).click();
 await waitStatus(/Magic Erase filled/);
 await page.getByRole('button', { name: 'Select / move', exact: true }).click();
-const cleaned = await px(360, 1000);
+const cleaned = await px(560, 1100);
 ok('wand + Magic Erase removes the stroke', cleaned[0] > 200 && cleaned[1] > 200, cleaned.join(','));
 
 await page.locator('[data-testid=wb-canvas]').screenshot({ path: path.join(OUT, 'workbench-ai.png') });
+
+// Replay of the real live OpenAI lettering (8 items, 2 panels) through the new non-overlapping layout.
+await page.getByRole('tab', { name: 'Picture · Comic · Cards', exact: true }).click();
+await page.getByRole('button', { name: 'New blank', exact: true }).click();
+await page.getByRole('tab', { name: 'Comic', exact: true }).click();
+await page.selectOption('#wb-page', 'current');
+await page.click('button:has-text("Two tiers")');
+await page.click('button:has-text("Apply page layout")');
+await waitStatus(/with 2 panels/);
+await page.getByRole('tab', { name: 'AI', exact: true }).click();
+await page.fill('[aria-label="Scene premise"]', '[[mode:replay8]] courier rooftop escape');
+await page.click('button:has-text("Write lettering")');
+await waitStatus(/AI wrote 8 lettering items/);
+await page.click('button:has-text("Place all")');
+await waitStatus(/Placed 8 balloons without overlaps/);
+ok('replayed live lettering placed (8 balloons)', (await layers()).filter(t => t.startsWith('Balloon ·')).length === 8);
+await page.locator('[data-testid=wb-canvas]').screenshot({ path: path.join(OUT, 'replay8-layout.png') });
 
 // Canon cards: real fields only.
 await page.getByRole('tab', { name: 'Cards', exact: true }).click();

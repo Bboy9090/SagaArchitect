@@ -44,7 +44,7 @@
 **Live OpenAI smoke test findings (2026-12-25):**
 - The previous default image model `gpt-image-1` is not offered to this OpenAI account (the account lists `gpt-image-2` and newer previews); the default is now `gpt-image-2`, overridable with `OPENAI_IMAGE_MODEL`.
 - `OPENAI_IMAGE_QUALITY` (low|medium|high|auto) added to cap image cost; the smoke test used `low`.
-- With up to 4 lettering items in one panel, auto-placed balloons can overlap; they need manual nudging (seen in the live run). Not yet fixed.
+- With up to 4 lettering items in one panel, auto-placed balloons overlapped (5 overlapping pairs on the live output). **Fixed** by `src/lib/workbench/balloon-layout.ts`: caption strip / two-column dialogue grid / sfx strip, sized by each shape's drawn extent, text fitted with the shipped fonts. Unit-tested on the live 8 items plus 168 generated mixes (no drawn-outline overlap, inside panel, tails clear of other balloons); browser replay of the live items via the test fixture shows a clean page.
 - Container note (not an app defect): Node's built-in fetch ignores `HTTPS_PROXY`; in this cloud container the server had to run with `NODE_USE_ENV_PROXY=1` to reach OpenAI. The first attempt failed with "Connection error" before reaching OpenAI and the app correctly showed a 502 failure with nothing placed.
 
 **Known limitations (not hidden):**

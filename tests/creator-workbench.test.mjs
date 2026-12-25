@@ -255,3 +255,48 @@ test('cloud canon rows map to app types without inventing values', () => {
   const l = M.mapLocation({ ...base, name: 'Heights', type: 'district', region: null, description: 'Smoke', strategicValue: null, mythicImportance: null, canonStatus: 'canon' });
   assert.deepEqual([l.region, l.description, l.strategic_value], ['', 'Smoke', '']);
 });
+
+const BL = await import('../src/lib/workbench/balloon-layout.ts');
+
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const inside = (r, p) => r.x >= p.x - 0.5 && r.y >= p.y - 0.5 && r.x + r.w <= p.x + p.w + 0.5 && r.y + r.h <= p.y + p.h + 0.5;
+const pointIn = (pt, r) => pt.x > r.x && pt.x < r.x + r.w && pt.y > r.y && pt.y < r.y + r.h;
+function assertClean(panel, kinds, label) {
+  const placed = BL.layoutPanelLettering(panel, kinds);
+  assert.equal(placed.length, kinds.length, label);
+  placed.forEach((p, i) => assert.equal(p.index, i, label + ' order'));
+  const drawn = placed.map(p => BL.drawnBounds(p.kind, p.rect));
+  drawn.forEach((d, i) => assert.ok(inside(d, panel), `${label}: ${placed[i].kind} outside panel ${JSON.stringify(d)}`));
+  for (let i = 0; i < drawn.length; i++) for (let j = i + 1; j < drawn.length; j++)
+    assert.ok(!overlaps(drawn[i], drawn[j]), `${label}: ${placed[i].kind}#${i} overlaps ${placed[j].kind}#${j}`);
+  placed.forEach((p, i) => { if (!p.tail) return; assert.ok(pointIn(p.tail, panel), `${label}: tail outside panel`);
+    drawn.forEach((d, j) => { if (j !== i) assert.ok(!pointIn(p.tail, d), `${label}: tail of #${i} lands in #${j}`); }); });
+}
+
+test('balloon layout: the 8 items OpenAI returned live no longer overlap (5 overlapping pairs before)', () => {
+  const p1 = ['caption', 'sfx', 'thought', 'speech'], p2 = ['speech', 'thought', 'sfx', 'speech'];
+  assertClean({ x: 48, y: 48, w: 1504, h: 540 }, p1, 'live P1');
+  assertClean({ x: 48, y: 612, w: 1504, h: 540 }, p2, 'live P2');
+});
+
+test('balloon layout: every mix of 1–8 items stays inside the panel without overlap', () => {
+  const kinds = ['speech', 'thought', 'shout', 'whisper', 'caption', 'radio', 'sfx'];
+  const panels = [{ x: 0, y: 0, w: 1504, h: 540 }, { x: 10, y: 10, w: 700, h: 900 }, { x: 0, y: 0, w: 400, h: 400 }];
+  let cases = 0;
+  for (const panel of panels) for (let n = 1; n <= 8; n++) for (let s = 0; s < kinds.length; s++) {
+    const mix = Array.from({ length: n }, (_, i) => kinds[(s + i * 3) % kinds.length]);
+    assertClean(panel, mix, `${panel.w}x${panel.h} ${mix.join(',')}`); cases++;
+  }
+  assert.equal(cases, 3 * 8 * 7);
+});
+
+test('fitFontSize picks the largest size whose wrapped text fits, never overflows', () => {
+  const measure = (s, size) => s.length * size * 0.55;
+  const box = { w: 400, h: 160 };
+  const size = BL.fitFontSize('Too close! I can’t let them catch me!', box, measure, { max: 60 });
+  const lines = s => { const words = 'Too close! I can’t let them catch me!'.split(' '); let l = 1, line = ''; for (const w of words) { const t = line ? line + ' ' + w : w; if (measure(t, s) <= box.w * 0.6) line = t; else { l++; line = w; } } return l; };
+  assert.ok(lines(size) * size * 1.12 <= box.h * 0.62, 'fits');
+  assert.ok(lines(size + 1) * (size + 1) * 1.12 > box.h * 0.62 || size === 60, 'largest');
+  assert.equal(BL.fitFontSize('hi', box, measure, { max: 30 }), 30, 'capped at max');
+  assert.equal(BL.fitFontSize('Supercalifragilisticexpialidocious'.repeat(3), { w: 50, h: 20 }, measure, { max: 30, min: 8 }), 8, 'floors at min');
+});

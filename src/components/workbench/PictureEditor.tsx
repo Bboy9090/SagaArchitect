@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildCanonBlock, formatCanonBlockAsPrompt, type CanonBlockInput } from '@/lib/lore-engine';
 import { characterCardFill, fitCanonContext, type CardFill } from '@/lib/workbench/canon-cards';
+import { fitFontSize, layoutPanelLettering } from '@/lib/workbench/balloon-layout';
 import { inpaint, dilateMask, type InpaintMode } from '@/lib/workbench/inpaint';
 import { FONT_DIALOGUE, FONT_DISPLAY, ensureWorkbenchFonts } from '@/lib/workbench/fonts';
 import { IMAGE_STYLES, floodSelect, wordCount, type ImageSize, type LetteringSuggestion } from '@/lib/workbench/ai';
@@ -640,24 +641,30 @@ export function PictureEditor({ projectId, onSendToMotion, canon = null, canonNo
     const frames = framesInOrder();
     const panelRect = (n: number) => frames[n - 1] ?? { x: 0, y: 0, w: doc.width, h: doc.height };
     const presetFor: Record<string, string> = { speech: 'speech', thought: 'thought', shout: 'shout', whisper: 'whisper', caption: 'caption', radio: 'radio', sfx: 'sfx-pow' };
-    const counts = new Map<number, number>();
+    // Measure with the same shipped fonts the canvas draws with, so fitted text really fits.
+    const mctx = document.createElement('canvas').getContext('2d')!;
+    const byPanel = new Map<number, LetteringSuggestion[]>();
+    for (const sgg of suggestions) byPanel.set(sgg.panel, [...(byPanel.get(sgg.panel) ?? []), sgg]);
     const objs: WbObject[] = [];
-    for (const sgg of suggestions) {
-      const r = panelRect(sgg.panel);
-      const k = counts.get(sgg.panel) ?? 0;
-      counts.set(sgg.panel, k + 1);
-      const scale = Math.max(0.35, r.w / 1200);
-      const isCap = sgg.kind === 'caption', isSfx = sgg.kind === 'sfx';
-      const w = Math.min(r.w * (isCap ? 0.62 : 0.5), isSfx ? r.w * 0.45 : r.w * 0.55);
-      const h = Math.min(r.h * (isCap ? 0.16 : 0.24), r.h * 0.3);
-      const x = isCap ? r.x + r.w * 0.03 : isSfx ? r.x + r.w * 0.5 - w / 2 : r.x + (k % 2 ? r.w * 0.47 : r.w * 0.04);
-      const y = isCap ? r.y + r.h * 0.03 : isSfx ? r.y + r.h * 0.62 : r.y + r.h * (0.06 + 0.26 * Math.floor(k / 2)) + (k % 2 ? r.h * 0.12 : 0);
-      const tail = isCap || isSfx ? null : { x: Math.min(r.x + r.w - 4, x + w * 0.5), y: Math.min(r.y + r.h - 4, y + h + r.h * 0.18) };
-      objs.push({ id: newId('balloon'), kind: 'balloon', x, y: Math.min(y, r.y + r.h - h), w, h, presetId: presetFor[sgg.kind] ?? 'speech', text: sgg.text, fontSize: Math.max(10, Math.round((isSfx ? 64 : isCap ? 20 : 22) * scale * 1.6)), tail });
+    for (const [panelNo, items] of byPanel) {
+      const r = panelRect(panelNo);
+      const placed = layoutPanelLettering(r, items.map(i => i.kind));
+      placed.forEach(pl => {
+        const item = items[pl.index];
+        const preset = LETTERING_PRESETS.find(x => x.id === (presetFor[item.kind] ?? 'speech')) ?? LETTERING_PRESETS[0];
+        const isSfx = pl.kind === 'sfx', isCap = pl.kind === 'caption';
+        const weight = isSfx || pl.kind === 'shout' ? 400 : 700;
+        const text = preset.uppercase ? item.text.toUpperCase() : item.text;
+        const fontSize = fitFontSize(text, pl.rect, (str, size) => { mctx.font = `${preset.italic ? 'italic ' : ''}${weight} ${size}px ${preset.font}`; return mctx.measureText(str).width; }, {
+          max: Math.round(pl.rect.h * (isSfx ? 0.8 : isCap ? 0.5 : 0.4)), min: 9,
+          widthShare: isSfx ? 0.98 : isCap ? 0.84 : 0.6, heightShare: isSfx || isCap ? 0.9 : 0.62,
+        });
+        objs.push({ id: newId('balloon'), kind: 'balloon', ...pl.rect, presetId: preset.id, text: item.text, fontSize, tail: pl.tail });
+      });
     }
     pushHistory();
     setDoc(d => ({ ...d, objects: [...d.objects, ...objs] }));
-    setStatus(`Placed ${objs.length} balloons. Drag to adjust; edit text on the right.`);
+    setStatus(`Placed ${objs.length} balloons without overlaps (text sized to fit). Drag to adjust; edit text on the right.`);
     setSuggestions(null);
   };
 
