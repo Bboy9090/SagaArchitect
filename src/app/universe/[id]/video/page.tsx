@@ -52,6 +52,7 @@ import {
 import { downloadVideoBlob, renderPhoenixTimelineWebm } from '@/lib/video-renderer';
 import { newestStudioDocument } from '@/lib/studio-document';
 import type { Universe } from '@/lib/types';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 interface VideoStudioPageProps {
   params: Promise<{ id: string }>;
@@ -91,6 +92,7 @@ function isEditableShortcutTarget(target: EventTarget | null): boolean {
 
 export default function VideoStudioPage({ params }: VideoStudioPageProps) {
   const { id } = use(params);
+  const [loadError, setLoadError] = useState('');
   const [project, setProject] = useState<Universe | null>(null);
   const [timeline, setTimeline] = useState<PhoenixVideoTimeline | null>(null);
   const [assets, setAssets] = useState<ProjectAsset[]>([]);
@@ -121,7 +123,11 @@ export default function VideoStudioPage({ params }: VideoStudioPageProps) {
         const localTimeline = loadPhoenixVideoTimeline(id);
         const cloudTimeline = isDbMode() ? await dbGetStudioDocument<PhoenixVideoTimeline>(id, 'video_timeline') : null;
         setTimeline(newestStudioDocument(localTimeline, cloudTimeline) || createPhoenixVideoTimeline(id));
-        if (isDbMode()) setAssets(await dbGetAssets(id));
+        if (isDbMode()) {
+          // Asset list is non-blocking: a failure is shown, and the rest of the studio still loads.
+          try { setAssets(await dbGetAssets(id)); }
+          catch (err) { setLoadError(loadErrorMessage(err)); }
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -738,6 +744,7 @@ export default function VideoStudioPage({ params }: VideoStudioPageProps) {
           </div>
         }
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
 
       <div className="grid min-h-[calc(100vh-80px)] grid-cols-1 2xl:grid-cols-[280px_minmax(0,1fr)_300px]">
         <aside className="border-r border-white/10 bg-[#070b15] p-4">

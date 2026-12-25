@@ -69,6 +69,7 @@ import {
   type PhoenixRasterExportFormat,
 } from '@/lib/media-renderer';
 import type { Universe } from '@/lib/types';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 interface ImageStudioPageProps {
   params: Promise<{ id: string }>;
@@ -80,6 +81,7 @@ function layerMixBlendMode(mode: PhoenixMediaLayer['blendMode']): React.CSSPrope
 
 export default function ImageStudioPage({ params }: ImageStudioPageProps) {
   const { id } = use(params);
+  const [loadError, setLoadError] = useState('');
   const [project, setProject] = useState<Universe | null>(null);
   const [history, setHistory] = useState<PhoenixDocumentHistory | null>(null);
   const [selectedLayerId, setSelectedLayerId] = useState('');
@@ -128,7 +130,11 @@ export default function ImageStudioPage({ params }: ImageStudioPageProps) {
         const cloudDocument = isDbMode() ? await dbGetMediaDocument(id, 'image') : null;
         const loadedDocument = cloudDocument || localDocument || createPhoenixMediaDocument(id, 'image');
         setHistory(createDocumentHistory(loadedDocument));
-        if (isDbMode()) setAssets(await dbGetAssets(id));
+        if (isDbMode()) {
+          // Asset list is non-blocking: a failure is shown, and the rest of the studio still loads.
+          try { setAssets(await dbGetAssets(id)); }
+          catch (err) { setLoadError(loadErrorMessage(err)); }
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -662,6 +668,7 @@ export default function ImageStudioPage({ params }: ImageStudioPageProps) {
           </div>
         }
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
 
       {exportError && (
         <div className="mx-4 mt-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">

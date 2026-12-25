@@ -12,6 +12,7 @@ import { exportProjectToPrintableHtml } from '@/lib/pdf-exporter';
 import { isDbMode } from '@/lib/storage-mode';
 import { dbGetProject, dbGetCharacters, dbGetScenes, dbExportProjectPdf } from '@/lib/db-client';
 import type { Project, Character, Scene, StoryboardPanel } from '@/lib/types';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 interface ExportPageProps {
   params: Promise<{ id: string }>;
@@ -19,6 +20,7 @@ interface ExportPageProps {
 
 export default function ExportPage({ params }: ExportPageProps) {
   const { id } = use(params);
+  const [loadError, setLoadError] = useState('');
   const router = useRouter();
   const inDbMode = isDbMode();
 
@@ -32,21 +34,21 @@ export default function ExportPage({ params }: ExportPageProps) {
   const [isExporting, setIsExporting] = useState(false);         // popup print (local)
   const [isServerExporting, setIsServerExporting] = useState(false); // Puppeteer PDF (DB)
   const [exportError, setExportError] = useState('');
+  const [countsUnknown, setCountsUnknown] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(async () => {
       try {
         if (inDbMode) {
           // DB mode: pull live data for preview counts; server handles actual export data
-          const [proj, chars, scns] = await Promise.all([
-            dbGetProject(id).catch(() => null),
-            dbGetCharacters(id),
-            dbGetScenes(id),
-          ]);
-          if (!proj) { router.push('/dashboard'); return; }
-          setProject(proj);
-          setCharacters(chars);
-          setScenes(scns);
+          const [proj, chars, scns] = await Promise.allSettled([dbGetProject(id), dbGetCharacters(id), dbGetScenes(id)]);
+          if (proj.status === 'rejected' || !proj.value) { router.push('/dashboard'); return; }
+          setProject(proj.value);
+          // Counts are previews only (the server builds the real export), but must not show a false 0.
+          if (chars.status === 'fulfilled') setCharacters(chars.value);
+          if (scns.status === 'fulfilled') setScenes(scns.value);
+          const failed = [chars, scns].filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+          if (failed.length) { setCountsUnknown(true); setLoadError(failed.map(r => loadErrorMessage(r.reason)).join('; ')); }
           // Storyboard panel count is for display only; actual panels loaded server-side
           setStoryboardPanels([]);
         } else {
@@ -63,7 +65,7 @@ export default function ExportPage({ params }: ExportPageProps) {
           setStoryboardPanels(allPanels);
         }
       } catch (err) {
-        console.error(err);
+        setLoadError(loadErrorMessage(err));
       } finally {
         setLoading(false);
       }
@@ -191,6 +193,7 @@ export default function ExportPage({ params }: ExportPageProps) {
         title="Export Center"
         subtitle={`Generate output documents for: ${project.name}`}
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
 
       <div className="px-6 py-6 max-w-4xl mx-auto space-y-6">
 
@@ -296,11 +299,11 @@ export default function ExportPage({ params }: ExportPageProps) {
               </div>
               <div className="flex justify-between border-b border-white/5 pb-2">
                 <span className="text-gray-500">CHARACTERS:</span>
-                <span className="text-white font-bold">{characters.length}</span>
+                <span className="text-white font-bold">{countsUnknown ? '—' : characters.length}</span>
               </div>
               <div className="flex justify-between border-b border-white/5 pb-2">
                 <span className="text-gray-500">SCENES:</span>
-                <span className="text-white font-bold">{scenes.length}</span>
+                <span className="text-white font-bold">{countsUnknown ? '—' : scenes.length}</span>
               </div>
               {!inDbMode && (
                 <div className="flex justify-between pb-2">

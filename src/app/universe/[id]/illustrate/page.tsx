@@ -39,6 +39,7 @@ import {
 import { generateColorHarmony, normalizeHexColor, type PhoenixColorHarmony } from '@/lib/color-harmony';
 import { createPoseGuide, type PhoenixPoseGuidePreset } from '@/lib/pose-guides';
 import type { Universe } from '@/lib/types';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 interface IllustrationStudioPageProps {
   params: Promise<{ id: string }>;
@@ -56,6 +57,7 @@ const BRUSH_PRESETS: Record<BrushPreset, { size: number; opacity: number; label:
 
 export default function IllustrationStudioPage({ params }: IllustrationStudioPageProps) {
   const { id } = use(params);
+  const [loadError, setLoadError] = useState('');
   const [project, setProject] = useState<Universe | null>(null);
   const [history, setHistory] = useState<PhoenixDocumentHistory | null>(null);
   const [assets, setAssets] = useState<ProjectAsset[]>([]);
@@ -100,7 +102,11 @@ export default function IllustrationStudioPage({ params }: IllustrationStudioPag
           title: loadedDocument.title === 'Untitled Composition' ? 'Untitled Illustration' : loadedDocument.title,
           background: loadedDocument.background || '#0f172a',
         }));
-        if (isDbMode()) setAssets(await dbGetAssets(id));
+        if (isDbMode()) {
+          // Asset list is non-blocking: a failure is shown, and the rest of the studio still loads.
+          try { setAssets(await dbGetAssets(id)); }
+          catch (err) { setLoadError(loadErrorMessage(err)); }
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -449,6 +455,7 @@ export default function IllustrationStudioPage({ params }: IllustrationStudioPag
           </div>
         }
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
 
       <div className="grid min-h-[calc(100vh-80px)] grid-cols-1 2xl:grid-cols-[300px_minmax(0,1fr)_300px]">
         <aside className="border-r border-white/10 bg-[#070b15] p-4">

@@ -41,6 +41,7 @@ import { createComicIssueCbz, downloadComicIssueCbz, printComicIssueProof } from
 import { blobToDataUrl, renderComicIssueForMotion } from '@/lib/comic-motion-handoff';
 import { buildMotionComicTimeline, saveMotionComicTimeline } from '@/lib/motion-comic';
 import type { Universe } from '@/lib/types';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 interface ComicStudioPageProps {
   params: Promise<{ id: string }>;
@@ -111,6 +112,7 @@ function burstBalloonPoints(width: number, height: number, spikes = 18): Array<{
 
 export default function ComicStudioPage({ params }: ComicStudioPageProps) {
   const { id } = use(params);
+  const [loadError, setLoadError] = useState('');
   const router = useRouter();
   const [project, setProject] = useState<Universe | null>(null);
   const [history, setHistory] = useState<PhoenixDocumentHistory | null>(null);
@@ -163,7 +165,11 @@ export default function ComicStudioPage({ params }: ComicStudioPageProps) {
         setPages(normalizedPages);
         setActivePageKind(firstPage.kind);
         setHistory(createDocumentHistory(firstPage));
-        if (isDbMode()) setAssets(await dbGetAssets(id));
+        if (isDbMode()) {
+          // Asset list is non-blocking: a failure is shown, and the rest of the studio still loads.
+          try { setAssets(await dbGetAssets(id)); }
+          catch (err) { setLoadError(loadErrorMessage(err)); }
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -858,6 +864,7 @@ export default function ComicStudioPage({ params }: ComicStudioPageProps) {
           </div>
         }
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
 
       {exportError && <div className="mx-4 mt-4 rounded border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">{exportError}</div>}
       {motionHandoffStatus && <div className="mx-4 mt-4 rounded border border-violet-500/30 bg-violet-500/10 px-4 py-3 text-sm text-violet-100">{motionHandoffStatus}</div>}

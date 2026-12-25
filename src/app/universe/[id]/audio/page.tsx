@@ -31,6 +31,7 @@ import {
 } from '@/lib/video-timeline';
 import { newestStudioDocument } from '@/lib/studio-document';
 import type { Universe } from '@/lib/types';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 interface AudioStudioPageProps {
   params: Promise<{ id: string }>;
@@ -55,6 +56,7 @@ function probeAudioDuration(src: string): Promise<number> {
 
 export default function AudioStudioPage({ params }: AudioStudioPageProps) {
   const { id } = use(params);
+  const [loadError, setLoadError] = useState('');
   const [project, setProject] = useState<Universe | null>(null);
   const [mix, setMix] = useState<PhoenixAudioMix | null>(null);
   const [assets, setAssets] = useState<ProjectAsset[]>([]);
@@ -76,7 +78,11 @@ export default function AudioStudioPage({ params }: AudioStudioPageProps) {
         const localMix = loadPhoenixAudioMix(id);
         const cloudMix = isDbMode() ? await dbGetStudioDocument<PhoenixAudioMix>(id, 'audio_mix') : null;
         setMix(newestStudioDocument(localMix, cloudMix) || createPhoenixAudioMix(id));
-        if (isDbMode()) setAssets(await dbGetAssets(id));
+        if (isDbMode()) {
+          // Asset list is non-blocking: a failure is shown, and the rest of the studio still loads.
+          try { setAssets(await dbGetAssets(id)); }
+          catch (err) { setLoadError(loadErrorMessage(err)); }
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -287,6 +293,7 @@ export default function AudioStudioPage({ params }: AudioStudioPageProps) {
           </div>
         }
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
 
       <div className="grid min-h-[calc(100vh-80px)] grid-cols-1 2xl:grid-cols-[300px_minmax(0,1fr)_320px]">
         <aside className="border-r border-white/10 bg-[#070b15] p-4">

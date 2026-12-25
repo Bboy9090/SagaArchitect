@@ -3,6 +3,32 @@ import type { PhoenixMediaDocument, PhoenixMediaDocumentKind } from './media-com
 import type { ProjectCanon } from './canon-db-mapping';
 import type { PhoenixStudioDocument, PhoenixStudioDocumentEnvelope, PhoenixStudioDocumentKind } from './studio-document';
 
+/** A list could not be loaded. Callers must show this — an outage must never look like an empty list. */
+export class DbLoadError extends Error {
+  readonly status: number;
+  readonly what: string;
+  constructor(what: string, status: number, detail?: string) {
+    super(`Could not load ${what}${detail ? `: ${detail}` : ` (HTTP ${status})`}`);
+    this.name = 'DbLoadError';
+    this.status = status;
+    this.what = what;
+  }
+}
+
+async function loadList<T>(url: string, what: string): Promise<T[]> {
+  let res: Response;
+  try {
+    res = await fetch(url, { cache: 'no-store' });
+  } catch (err) {
+    throw new DbLoadError(what, 0, err instanceof Error ? err.message : 'network error');
+  }
+  let json: { ok?: boolean; data?: unknown; error?: string } = {};
+  try { json = await res.json(); } catch { /* non-JSON error body: reported below */ }
+  if (!res.ok || !json.ok) throw new DbLoadError(what, res.status, typeof json.error === 'string' ? json.error : undefined);
+  if (json.data !== undefined && !Array.isArray(json.data)) throw new DbLoadError(what, res.status, 'unexpected response shape');
+  return (json.data ?? []) as T[];
+}
+
 async function handleResponse<T>(res: Response): Promise<T> {
   const json = await res.json();
   if (!res.ok || !json.ok) {
@@ -13,10 +39,7 @@ async function handleResponse<T>(res: Response): Promise<T> {
 
 // PROJECTS
 export async function dbGetProjects(): Promise<Project[]> {
-  const res = await fetch('/api/db/projects');
-  const json = await res.json();
-  if (!res.ok || !json.ok) return [];
-  return (json.data || []) as Project[];
+  return loadList<Project>('/api/db/projects', 'projects');
 }
 
 export async function dbCreateProject(data: Partial<Project>, idempotencyKey = crypto.randomUUID()): Promise<Project> {
@@ -56,10 +79,7 @@ export async function dbDeleteProject(id: string): Promise<void> {
 
 // CHARACTERS
 export async function dbGetCharacters(projectId: string): Promise<Character[]> {
-  const res = await fetch(`/api/db/projects/${projectId}/characters`);
-  const json = await res.json();
-  if (!res.ok || !json.ok) return [];
-  return (json.data || []) as Character[];
+  return loadList<Character>(`/api/db/projects/${encodeURIComponent(projectId)}/characters`, 'characters');
 }
 
 export async function dbSaveCharacter(projectId: string, character: Character): Promise<Character> {
@@ -92,10 +112,7 @@ export async function dbGetCanon(projectId: string): Promise<ProjectCanon> {
 
 // SCENES
 export async function dbGetScenes(projectId: string): Promise<Scene[]> {
-  const res = await fetch(`/api/db/projects/${projectId}/scenes`);
-  const json = await res.json();
-  if (!res.ok || !json.ok) return [];
-  return (json.data || []) as Scene[];
+  return loadList<Scene>(`/api/db/projects/${encodeURIComponent(projectId)}/scenes`, 'scenes');
 }
 
 export async function dbSaveScene(projectId: string, scene: Scene): Promise<Scene> {
@@ -160,10 +177,7 @@ export async function dbRestoreWritingDocument(documentId: string, revisionId: s
 
 // STORYBOARD PANELS
 export async function dbGetStoryboardPanels(sceneId: string): Promise<StoryboardPanel[]> {
-  const res = await fetch(`/api/db/scenes/${sceneId}/storyboard`);
-  const json = await res.json();
-  if (!res.ok || !json.ok) return [];
-  return (json.data || []) as StoryboardPanel[];
+  return loadList<StoryboardPanel>(`/api/db/scenes/${encodeURIComponent(sceneId)}/storyboard`, 'storyboard panels');
 }
 
 export async function dbSaveStoryboardPanel(sceneId: string, panel: StoryboardPanel): Promise<StoryboardPanel> {
@@ -223,10 +237,7 @@ export interface ProjectAsset {
 }
 
 export async function dbGetAssets(projectId: string): Promise<ProjectAsset[]> {
-  const res = await fetch(`/api/db/projects/${projectId}/assets`);
-  const json = await res.json();
-  if (!res.ok || !json.ok) return [];
-  return (json.data || []) as ProjectAsset[];
+  return loadList<ProjectAsset>(`/api/db/projects/${encodeURIComponent(projectId)}/assets`, 'project assets');
 }
 
 export async function dbUploadAsset(projectId: string, file: File): Promise<ProjectAsset> {

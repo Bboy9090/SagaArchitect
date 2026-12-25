@@ -19,6 +19,7 @@ import type { Universe, Faction, Character, Location } from '@/lib/types';
 import { isDbMode } from '@/lib/storage-mode';
 import { dbGetProject, dbGetCharacters, dbSaveCharacter, dbGetAssets, dbUploadAsset, dbDeleteAsset, dbRenameAsset, dbGetStudioDocument, dbSaveStudioDocument, type ProjectAsset } from '@/lib/db-client';
 import type { PhoenixAssetLibraryDocument, PhoenixAssetLibraryEntry } from '@/lib/studio-document';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 interface Section {
   id: string;
@@ -48,12 +49,14 @@ function createAssetLibraryDocument(projectId: string): PhoenixAssetLibraryDocum
 
 export default function CanonCorePage({ params }: CanonPageProps) {
   const { id } = use(params);
+  const [loadError, setLoadError] = useState('');
   const router = useRouter();
   const [universe, setUniverse] = useState<Universe | null>(null);
   const [charactersList, setCharactersList] = useState<Character[]>([]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({ chars: 0, factions: 0, locations: 0, events: 0, arcs: 0, lore: 0 });
+  const [charsUnknown, setCharsUnknown] = useState(false);
   const [locations, setLocations] = useState<Location[]>([]);
   const [genLoading, setGenLoading] = useState<string | null>(null);
   const [exportCopied, setExportCopied] = useState(false);
@@ -180,16 +183,22 @@ export default function CanonCorePage({ params }: CanonPageProps) {
       let chars: Character[] = [];
       if (isDb) {
         u = await dbGetProject(id);
-        chars = await dbGetCharacters(id);
-        const dbAssets = await dbGetAssets(id);
-        setAssetsList(dbAssets);
-        const cloudAssetLibrary = await dbGetStudioDocument<PhoenixAssetLibraryDocument>(id, 'asset_library');
-        const existingAssetIds = new Set(dbAssets.map(asset => asset.id));
-        const loadedAssetLibrary = cloudAssetLibrary || createAssetLibraryDocument(id);
-        setAssetLibraryDocument({
-          ...loadedAssetLibrary,
-          entries: loadedAssetLibrary.entries.filter(entry => existingAssetIds.has(entry.assetId)),
-        });
+        // Characters and assets failures are shown on the page; they no longer redirect or look empty.
+        const problems: string[] = [];
+        try { chars = await dbGetCharacters(id); setCharsUnknown(false); }
+        catch (err) { problems.push(loadErrorMessage(err)); setCharsUnknown(true); }
+        try {
+          const dbAssets = await dbGetAssets(id);
+          setAssetsList(dbAssets);
+          const cloudAssetLibrary = await dbGetStudioDocument<PhoenixAssetLibraryDocument>(id, 'asset_library');
+          const existingAssetIds = new Set(dbAssets.map(asset => asset.id));
+          const loadedAssetLibrary = cloudAssetLibrary || createAssetLibraryDocument(id);
+          setAssetLibraryDocument({
+            ...loadedAssetLibrary,
+            entries: loadedAssetLibrary.entries.filter(entry => existingAssetIds.has(entry.assetId)),
+          });
+        } catch (err) { problems.push(loadErrorMessage(err)); }
+        setLoadError(problems.join('; '));
       } else {
         u = getUniverseById(id) || null;
         chars = getCharacters(id);
@@ -449,7 +458,7 @@ export default function CanonCorePage({ params }: CanonPageProps) {
     {
       id: 'characters',
       icon: '👤',
-      title: `Characters (${stats.chars})`,
+      title: `Characters (${charsUnknown ? '—' : stats.chars})`,
       content: (
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={() => router.push(`/universe/${id}/characters`)}>
@@ -577,13 +586,15 @@ export default function CanonCorePage({ params }: CanonPageProps) {
                         }
                         setAssetUploadStatus(`Uploading ${index + 1}/${files.length}…`);
                       }
-                      const dbAssets = await dbGetAssets(id);
-                      setAssetsList(dbAssets);
-                      setAssetUploadStatus(
-                        failures.length === 0
-                          ? `Uploaded ${files.length} asset${files.length === 1 ? '' : 's'}.`
-                          : `Uploaded ${files.length - failures.length}/${files.length}; ${failures.length} failed.`,
-                      );
+                      const uploaded = failures.length === 0
+                        ? `Uploaded ${files.length} asset${files.length === 1 ? '' : 's'}.`
+                        : `Uploaded ${files.length - failures.length}/${files.length}; ${failures.length} failed.`;
+                      try {
+                        setAssetsList(await dbGetAssets(id));
+                        setAssetUploadStatus(uploaded);
+                      } catch (err) {
+                        setAssetUploadStatus(`${uploaded} The asset list could not be refreshed: ${loadErrorMessage(err)}.`);
+                      }
                       if (failures.length > 0) alert(failures.join('\n'));
                     } finally {
                       setGenLoading(null);
@@ -919,6 +930,7 @@ export default function CanonCorePage({ params }: CanonPageProps) {
           </div>
         }
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
 
       <div className="max-w-4xl mx-auto px-6 py-8">
         {/* Meta info */}
@@ -939,7 +951,7 @@ export default function CanonCorePage({ params }: CanonPageProps) {
         {/* Quick stats */}
         <div className="grid grid-cols-3 md:grid-cols-6 gap-2 mb-8">
           {[
-            { label: 'Characters', value: stats.chars, href: 'characters' },
+            { label: 'Characters', value: charsUnknown ? '—' : stats.chars, href: 'characters' },
             { label: 'Factions', value: stats.factions, href: 'factions' },
             { label: 'Locations', value: stats.locations, href: '' },
             { label: 'Events', value: stats.events, href: 'timeline' },
@@ -1030,7 +1042,7 @@ export default function CanonCorePage({ params }: CanonPageProps) {
           <div className="grid grid-cols-3 gap-2 text-center">
             {[
               { label: 'Factions', value: stats.factions },
-              { label: 'Characters', value: stats.chars },
+              { label: 'Characters', value: charsUnknown ? '—' : stats.chars },
               { label: 'Locations', value: stats.locations },
               { label: 'Events', value: stats.events },
               { label: 'Arcs', value: stats.arcs },
