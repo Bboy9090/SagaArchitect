@@ -14,7 +14,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { getArcs, getCharacters, getFactions, getLocations, getLoreRules, getTimeline, getUniverseById } from '@/lib/storage';
 import type { CanonBlockInput } from '@/lib/lore-engine';
 import { isDbMode } from '@/lib/storage-mode';
-import { dbGetCharacters, dbGetProject } from '@/lib/db-client';
+import { dbGetCanon, dbGetProject } from '@/lib/db-client';
 import type { Universe } from '@/lib/types';
 import { PictureEditor } from '@/components/workbench/PictureEditor';
 import { MotionPanel, type RenderedClip } from '@/components/workbench/MotionPanel';
@@ -32,6 +32,7 @@ export default function CreatorWorkbenchPage({ params }: { params: Promise<{ id:
   const [videoIncoming, setVideoIncoming] = useState<RenderedClip | null>(null);
   const [canon, setCanon] = useState<CanonBlockInput | null>(null);
   const [canonNote, setCanonNote] = useState('');
+  const [canonError, setCanonError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -42,12 +43,19 @@ export default function CreatorWorkbenchPage({ params }: { params: Promise<{ id:
         if (cancelled) return;
         setProject(next);
         if (next) {
-          // Real canon only. Database mode currently exposes characters; local mode has the full bible.
+          // Real canon only: the full bible from the cloud database or this browser's local store.
           if (db) {
-            const characters = await dbGetCharacters(id).catch(() => null);
-            if (cancelled) return;
-            setCanon({ universe: next, characters: characters ?? [] });
-            setCanonNote(characters ? 'cloud: project + characters' : 'cloud characters could not be loaded');
+            try {
+              const cloud = await dbGetCanon(id);
+              if (cancelled) return;
+              setCanon({ universe: next, ...cloud });
+              setCanonNote('from cloud');
+            } catch (err) {
+              if (cancelled) return;
+              setCanon({ universe: next });
+              setCanonNote('');
+              setCanonError(`Cloud canon could not be loaded: ${(err as Error).message}`);
+            }
           } else {
             setCanon({ universe: next, characters: getCharacters(id), factions: getFactions(id), locations: getLocations(id), timeline: getTimeline(id), lore_rules: getLoreRules(id), story_arcs: getArcs(id) });
             setCanonNote('');
@@ -96,7 +104,7 @@ export default function CreatorWorkbenchPage({ params }: { params: Promise<{ id:
         </div>
         {/* Keep all three mounted so work isn't lost when switching tabs. */}
         <div hidden={tab !== 'picture'}>
-          <PictureEditor projectId={id} canon={canon} canonNote={canonNote} onSendToMotion={src => { setMotionSource(src); setTab('motion'); }} />
+          <PictureEditor projectId={id} canon={canon} canonNote={canonNote} canonError={canonError} onSendToMotion={src => { setMotionSource(src); setTab('motion'); }} />
         </div>
         <div hidden={tab !== 'motion'}>
           <MotionPanel source={motionSource} onSendToVideo={clip => { setVideoIncoming(clip); setTab('video'); }} />

@@ -68,7 +68,27 @@ ok('exported video contains a video stream', streams.includes('video'), streams.
 ok('exported video contains an audio stream', streams.includes('audio'), streams.join(','));
 ok('exported audio is audible (source tone present, not silence)', vol && Number(vol[1]) > -45, vol ? `${vol[1]} dB mean` : 'no audio measured');
 const dur = containerDuration(outFile);
-ok('exported WebM declares its duration (seekable in players)', Number.isFinite(Number(dur)) && Math.abs(Number(dur) - 3) < 0.6, `container duration ${dur}`);
+ok('exported WebM declares its duration', Number.isFinite(Number(dur)) && Math.abs(Number(dur) - 3) < 0.6, `container duration ${dur}`);
+
+// 2b. Seeking the exported file in two real players: Chromium's <video> element and ffmpeg.
+const exportedB64 = fs.readFileSync(outFile).toString('base64');
+const seek = await page.evaluate(async b64 => {
+  const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const v = document.createElement('video');
+  v.muted = true; v.preload = 'auto';
+  v.src = URL.createObjectURL(new Blob([bytes], { type: 'video/webm' }));
+  await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('decode error')); });
+  const duration = v.duration;
+  const t0 = performance.now();
+  v.currentTime = 2.0;
+  await new Promise((res, rej) => { v.onseeked = res; setTimeout(() => rej(new Error('seek timeout')), 8000); });
+  return { duration, currentTime: v.currentTime, ms: Math.round(performance.now() - t0), seekableEnd: v.seekable.length ? v.seekable.end(0) : 0 };
+}, exportedB64).catch(e => ({ error: String(e) }));
+ok('Chromium <video> reports a finite duration and seeks to 2.0 s', !seek.error && Number.isFinite(seek.duration) && Math.abs(seek.currentTime - 2.0) < 0.15 && seek.seekableEnd > 2.5, JSON.stringify(seek));
+const ffSeek = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-ss', '2.0', '-i', outFile, '-frames:v', '1', '-f', 'image2', path.join(OUT, 'seek-2s.png'), '-y'], { encoding: 'utf8' });
+ok('ffmpeg seeks to 2.0 s and decodes a frame', ffSeek.status === 0 && fs.existsSync(path.join(OUT, 'seek-2s.png')) && fs.statSync(path.join(OUT, 'seek-2s.png')).size > 1000, ffSeek.stderr.trim().slice(0, 120));
+const cues = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format_tags', '-of', 'json', outFile], { encoding: 'utf8' });
+console.log('info: exported WebM has no Cues (seek index); ffmpeg note:', (spawnSync('ffmpeg', ['-hide_banner', '-i', outFile, '-f', 'null', '-'], { encoding: 'utf8' }).stderr.match(/Unknown-sized element[^\n]*/) || ['none'])[0], cues.status === 0 ? '' : '');
 
 // 3. AI without a provider: honest unavailability.
 await page.getByRole('tab', { name: 'Picture · Comic · Cards', exact: true }).click();

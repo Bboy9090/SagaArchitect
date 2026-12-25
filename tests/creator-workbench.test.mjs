@@ -236,3 +236,22 @@ test('canon character cards use only real filled-in fields', () => {
   assert.ok(fitted.length <= 12000 + 60 && fitted.endsWith('[Canon truncated to fit the request limit.]'));
   assert.equal(C.fitCanonContext('short'), 'short');
 });
+
+const M = await import('../src/lib/canon-db-mapping.ts');
+
+test('cloud canon rows map to app types without inventing values', () => {
+  const base = { id: 'x', projectId: 'p', version: 1, createdAt: new Date(), updatedAt: new Date() };
+  const f = M.mapFaction({ ...base, name: 'Iron Market', type: null, ideology: 'Profit', leader: null, resources: null, allies: ['a'], enemies: null, territory: null, internalConflict: null, objective: null, symbol: null, canonStatus: 'canon' });
+  assert.deepEqual([f.universe_id, f.type, f.ideology, f.allies, f.enemies, f.symbol, f.canon_status], ['p', '', 'Profit', ['a'], [], undefined, 'canon']);
+  const c = M.mapCharacter({ ...base, factionId: null, name: 'Scout', title: null, role: null, motivations: null, fears: null, powers: null, weaknesses: null, relationships: 'not-an-array', arcPotential: null, status: '', canonStatus: '', appearance: null, speechStyle: null });
+  assert.equal(c.faction_id, undefined); assert.equal(c.title, ''); assert.deepEqual(c.relationships, []);
+  assert.equal(c.status, 'alive'); assert.equal(c.canon_status, 'draft');
+  const t = M.mapTimelineEvent({ ...base, title: 'Burn', eraMarker: null, summary: 's', affectedCharacters: null, affectedFactions: ['f'], affectedLocations: [], consequences: null, hiddenTruths: null, canonStatus: 'canon' });
+  assert.deepEqual([t.era_marker, t.affected_characters, t.affected_factions, t.hidden_truths], ['', [], ['f'], undefined]);
+  const a = M.mapStoryArc({ ...base, title: 'Arc', type: 'main', summary: null, startPoint: null, endPoint: null, involvedCharacters: [], involvedFactions: [], themes: ['loss'], turningPoints: null, canonStatus: 'draft' });
+  assert.deepEqual([a.type, a.start_point, a.themes, a.turning_points], ['main', '', ['loss'], []]);
+  const r = M.mapLoreRule({ ...base, category: null, title: 'Ash', description: null, appliesTo: null, canonStatus: 'canon' });
+  assert.deepEqual([r.category, r.description, r.applies_to], ['', '', []]);
+  const l = M.mapLocation({ ...base, name: 'Heights', type: 'district', region: null, description: 'Smoke', strategicValue: null, mythicImportance: null, canonStatus: 'canon' });
+  assert.deepEqual([l.region, l.description, l.strategic_value], ['', 'Smoke', '']);
+});

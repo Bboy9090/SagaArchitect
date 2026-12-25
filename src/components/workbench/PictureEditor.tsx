@@ -102,7 +102,7 @@ function validateDoc(raw: unknown): WbDoc {
   return { width, height, objects, adjustments: adj };
 }
 
-export function PictureEditor({ projectId, onSendToMotion, canon = null, canonNote = '' }: { projectId: string; onSendToMotion: (src: MotionSource) => void; canon?: CanonBlockInput | null; canonNote?: string }) {
+export function PictureEditor({ projectId, onSendToMotion, canon = null, canonNote = '', canonError = '' }: { projectId: string; onSendToMotion: (src: MotionSource) => void; canon?: CanonBlockInput | null; canonNote?: string; canonError?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const baseRef = useRef<HTMLCanvasElement | null>(null);
   const maskRef = useRef<HTMLCanvasElement | null>(null);
@@ -822,7 +822,8 @@ export function PictureEditor({ projectId, onSendToMotion, canon = null, canonNo
               {canonHasContent ? (
                 <label className="flex items-start gap-2 text-amber-50/90"><input type="checkbox" checked={useCanon} onChange={e => setUseCanon(e.target.checked)} className="mt-0.5" />
                   <span>Use project canon ({canonCounts.characters} characters, {canonCounts.factions} factions, {canonCounts.locations} locations, {canonCounts.rules} lore rules{canonNote ? ` · ${canonNote}` : ''})</span></label>
-              ) : <p className="text-amber-50/70">No canon recorded for this production yet — lettering will use only what you type here.</p>}
+              ) : canonError ? <p data-testid="canon-error" className="font-bold text-rose-200">{canonError}. Lettering will use only what you type here.</p>
+              : <p className="text-amber-50/70">No canon recorded for this production yet — lettering will use only what you type here.</p>}
               <button className="w-full rounded-lg bg-amber-500 px-3 py-2 font-black text-black disabled:opacity-40" disabled={aiBusy !== null || !aiStatus?.text} onClick={() => void generateLettering()}>{aiBusy === 'letter' ? 'Writing…' : 'Write lettering'}</button>
               {suggestions && (
                 <div className="space-y-1">
@@ -852,7 +853,8 @@ export function PictureEditor({ projectId, onSendToMotion, canon = null, canonNo
                     <button className={btn} disabled={!cardCharacter} onClick={() => makeCanonCard('trading')}>Trading card</button>
                   </div>
                 </>
-              ) : <p className="text-emerald-100/80">No characters in this production yet. Add them under Characters to build cards from real canon.</p>}
+              ) : canonError ? <p className="font-bold text-rose-200">{canonError}.</p>
+              : <p className="text-emerald-100/80">No characters in this production yet. Add them under Characters to build cards from real canon.</p>}
             </div>
             <p className={label}>Blank templates</p>
             {CARD_TEMPLATES.map(t => <button key={t.id} className={btn + ' text-left'} onClick={() => applyCard(t.id)}>{t.label}</button>)}
