@@ -1,6 +1,7 @@
 export type StudioCapabilityStatus = 'live' | 'foundation' | 'planned';
 
 export type PhoenixStudioId =
+  | 'workbench'
   | 'write'
   | 'book'
   | 'design'
@@ -28,6 +29,16 @@ export interface PhoenixStudioCapability {
 }
 
 export const PHOENIX_STUDIOS: PhoenixStudioCapability[] = [
+  {
+    id: 'workbench',
+    label: 'Creator Workbench',
+    icon: '✦',
+    status: 'foundation',
+    summary: 'All-in-one bench: picture editing with Magic Erase, comic page layouts, lettering, stickers, cards, motion comic and quick video edits in one place.',
+    capabilities: ['Brush/eraser and photo looks', 'Magic Erase (on-device inpainting)', 'Comic page layouts with art frames', 'Speech/thought/shout/caption/SFX lettering', 'Original sticker set', 'Trading/character/greeting/cover/social card templates', 'Auto-directed motion comic camera', 'Trim/split/reorder video with titles', 'PNG/JPEG/WebM export'],
+    route: id => `/universe/${id}/workbench`,
+    productionTypes: ['comic', 'design', 'illustration', 'video'],
+  },
   {
     id: 'write',
     label: 'Write',

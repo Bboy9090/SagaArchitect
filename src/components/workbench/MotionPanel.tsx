@@ -1,0 +1,172 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { buildPanelTour, sampleCamera, viewRect } from '@/lib/workbench/timeline';
+import type { MotionSource } from './model';
+
+const OUT_W = 1280, OUT_H = 720;
+
+export interface RenderedClip { url: string; name: string; duration: number; kind: 'video'; }
+
+export function pickRecorderMime(): string | null {
+  if (typeof MediaRecorder === 'undefined') return null;
+  for (const m of ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4']) {
+    if (MediaRecorder.isTypeSupported(m)) return m;
+  }
+  return null;
+}
+
+export function MotionPanel({ source, onSendToVideo }: { source: MotionSource | null; onSendToVideo: (clip: RenderedClip) => void }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const [ready, setReady] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [time, setTime] = useState(0);
+  const [hold, setHold] = useState(2.2);
+  const [move, setMove] = useState(0.8);
+  const [push, setPush] = useState(1.06);
+  const [aspect, setAspect] = useState<'16:9' | '9:16' | '1:1'>('16:9');
+  const [status, setStatus] = useState('Build a page in the Picture tab, then press “Send to Motion”.');
+  const [output, setOutput] = useState<{ url: string; size: number; duration: number } | null>(null);
+
+  const dims = useMemo(() => (aspect === '16:9' ? [OUT_W, OUT_H] : aspect === '9:16' ? [720, 1280] : [1080, 1080]), [aspect]);
+
+  const keys = useMemo(() => {
+    if (!source) return [];
+    // Camera works in page space but frames at the output aspect: inflate panels to that aspect.
+    const [ow, oh] = dims;
+    const outAspect = ow / oh;
+    const panels = (source.panels.length ? source.panels : [{ x: 0, y: 0, w: source.width, h: source.height }]).map(r => {
+      const a = r.w / r.h;
+      return a > outAspect ? { x: r.x, y: r.y + r.h / 2 - r.w / outAspect / 2, w: r.w, h: r.w / outAspect } : { x: r.x + r.w / 2 - r.h * outAspect / 2, y: r.y, w: r.h * outAspect, h: r.h };
+    });
+    return buildPanelTour(panels, source.width, source.height, { hold, move, push });
+  }, [source, hold, move, push, dims]);
+  const duration = keys.length ? keys[keys.length - 1].t : 0;
+
+  useEffect(() => {
+    if (!source) return;
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => { if (!cancelled) { imgRef.current = img; setReady(true); setStatus(`Loaded page ${source.width}×${source.height} with ${source.panels.length || 'no'} panel${source.panels.length === 1 ? '' : 's'} — press Play.`); } };
+    img.onerror = () => { if (!cancelled) setStatus('The page image could not be decoded.'); };
+    img.src = source.url;
+    return () => { cancelled = true; imgRef.current = null; setReady(false); };
+  }, [source]);
+
+  const drawAt = useCallback((t: number) => {
+    const c = canvasRef.current, img = imgRef.current;
+    if (!c || !img || !source || !keys.length) return;
+    const [ow, oh] = dims;
+    if (c.width !== ow) c.width = ow;
+    if (c.height !== oh) c.height = oh;
+    const ctx = c.getContext('2d')!;
+    const pose = sampleCamera(keys, t);
+    // Convert the page-aspect view to the output aspect around the same centre.
+    const v = viewRect(pose, source.width, source.height);
+    const outAspect = ow / oh;
+    let w = v.w, h = v.h;
+    if (w / h > outAspect) w = h * outAspect; else h = w / outAspect;
+    const cx = Math.max(w / 2, Math.min(source.width - w / 2, pose.cx));
+    const cy = Math.max(h / 2, Math.min(source.height - h / 2, pose.cy));
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, ow, oh);
+    if (w > source.width || h > source.height) {
+      // Whole page doesn't fill the output aspect: letterbox it.
+      const s = Math.min(ow / source.width, oh / source.height) * pose.zoom;
+      const dw = source.width * s, dh = source.height * s;
+      ctx.drawImage(img, (ow - dw) / 2 - (pose.cx - source.width / 2) * s, (oh - dh) / 2 - (pose.cy - source.height / 2) * s, dw, dh);
+    } else {
+      ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h, 0, 0, ow, oh);
+    }
+  }, [keys, source, dims]);
+
+  useEffect(() => { if (ready) drawAt(time); }, [ready, time, drawAt]);
+
+  const stop = useCallback(() => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    setPlaying(false);
+  }, []);
+
+  useEffect(() => stop, [stop]);
+
+  const play = (onDone?: () => void) => {
+    stop();
+    setPlaying(true);
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = (now - start) / 1000;
+      if (t >= duration) { drawAt(duration); setTime(duration); stop(); onDone?.(); return; }
+      drawAt(t);
+      setTime(t);
+      rafRef.current = requestAnimationFrame(step);
+    };
+    rafRef.current = requestAnimationFrame(step);
+  };
+
+  const exportVideo = () => {
+    const c = canvasRef.current;
+    const mime = pickRecorderMime();
+    if (!c || !mime || typeof c.captureStream !== 'function') { setStatus('This browser cannot record canvas video (MediaRecorder unavailable).'); return; }
+    const stream = c.captureStream(30);
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
+    const chunks: Blob[] = [];
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      setRecording(false);
+      const blob = new Blob(chunks, { type: mime.split(';')[0] });
+      if (!blob.size) { setStatus('Recording produced no data.'); return; }
+      if (output) URL.revokeObjectURL(output.url);
+      setOutput({ url: URL.createObjectURL(blob), size: blob.size, duration });
+      setStatus(`Rendered ${(blob.size / 1024 / 1024).toFixed(2)} MB ${mime.split(';')[0]} · ${duration.toFixed(1)} s · ${dims[0]}×${dims[1]}. Rendered in real time.`);
+    };
+    setRecording(true);
+    setStatus('Recording in real time — keep this tab visible…');
+    rec.start(250);
+    play(() => setTimeout(() => rec.state !== 'inactive' && rec.stop(), 150));
+  };
+
+  const btn = 'rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-white/10 disabled:opacity-40';
+  const label = 'mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400';
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+      <section className="space-y-2">
+        <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-black p-3">
+          <canvas ref={canvasRef} data-testid="motion-canvas" className="max-h-[64vh] max-w-full" width={dims[0]} height={dims[1]} />
+        </div>
+        <input aria-label="Scrub motion timeline" type="range" min={0} max={duration || 1} step={0.01} value={time} disabled={!ready || playing} onChange={e => setTime(Number(e.target.value))} className="w-full" />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button className={btn} disabled={!ready || recording} onClick={() => (playing ? stop() : play())}>{playing ? 'Pause' : 'Play'}</button>
+          <button className="rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-black text-white disabled:opacity-40" disabled={!ready || recording || playing} onClick={exportVideo}>{recording ? 'Recording…' : 'Export video'}</button>
+          {output && (
+            <>
+              <a className={btn} href={output.url} download="motion-comic.webm">Download video</a>
+              <button className={btn} onClick={() => onSendToVideo({ url: output.url, name: 'Motion comic', duration: output.duration, kind: 'video' })}>Send to Video →</button>
+            </>
+          )}
+          <span className="text-xs text-slate-400">{time.toFixed(1)} / {duration.toFixed(1)} s</span>
+        </div>
+        <p role="status" aria-live="polite" data-testid="motion-status" className="text-xs text-slate-400">{status}</p>
+      </section>
+      <aside className="space-y-3 rounded-2xl border border-white/10 bg-[#0b1020] p-3">
+        <p className="text-xs text-slate-300">The camera opens on the full page, moves into each panel in reading order, holds with a slow push-in, then pulls back out.</p>
+        <div>
+          <label className={label} htmlFor="mo-aspect">Output</label>
+          <select id="mo-aspect" className="w-full rounded-lg bg-white/5 p-2 text-xs text-white" value={aspect} onChange={e => setAspect(e.target.value as typeof aspect)} disabled={playing || recording}>
+            <option value="16:9">Landscape 1280×720</option>
+            <option value="9:16">Vertical 720×1280 (Shorts/Reels)</option>
+            <option value="1:1">Square 1080×1080</option>
+          </select>
+        </div>
+        <div><label className={label} htmlFor="mo-hold">Hold per panel {hold.toFixed(1)} s</label><input id="mo-hold" type="range" min={0.5} max={8} step={0.1} value={hold} onChange={e => setHold(Number(e.target.value))} className="w-full" disabled={playing || recording} /></div>
+        <div><label className={label} htmlFor="mo-move">Camera move {move.toFixed(1)} s</label><input id="mo-move" type="range" min={0.2} max={3} step={0.1} value={move} onChange={e => setMove(Number(e.target.value))} className="w-full" disabled={playing || recording} /></div>
+        <div><label className={label} htmlFor="mo-push">Push-in {Math.round((push - 1) * 100)}%</label><input id="mo-push" type="range" min={1} max={1.3} step={0.01} value={push} onChange={e => setPush(Number(e.target.value))} className="w-full" disabled={playing || recording} /></div>
+        <p className="text-[11px] text-slate-500">Export records in real time in this browser (WebM). For layered parallax, character swaps and audio sync use the full Motion studio.</p>
+      </aside>
+    </div>
+  );
+}

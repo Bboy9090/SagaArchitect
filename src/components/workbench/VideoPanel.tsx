@@ -1,0 +1,310 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  activeTitles,
+  clipLength,
+  locate,
+  moveItem,
+  sequenceDuration,
+  splitClip,
+  trimClip,
+  type SequenceClip,
+  type TitleOverlay,
+} from '@/lib/workbench/timeline';
+import { newId } from './model';
+import { pickRecorderMime, type RenderedClip } from './MotionPanel';
+
+const W = 1280, H = 720;
+
+interface MediaClip extends SequenceClip { kind: 'video' | 'image'; url: string; owned: boolean; }
+
+export function VideoPanel({ incoming }: { incoming: RenderedClip | null }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const mediaRef = useRef(new Map<string, HTMLVideoElement | HTMLImageElement>());
+  const audioRef = useRef<{ ctx: AudioContext; dest: MediaStreamAudioDestinationNode; sources: Map<string, MediaElementAudioSourceNode> } | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const activeRef = useRef<string | null>(null);
+  const lastIncoming = useRef<string | null>(null);
+  const [clips, setClips] = useState<MediaClip[]>([]);
+  const [titles, setTitles] = useState<TitleOverlay[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [time, setTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [status, setStatus] = useState('Add video clips or images, trim them, add titles, then export.');
+  const [output, setOutput] = useState<{ url: string; size: number } | null>(null);
+  const total = sequenceDuration(clips);
+
+  const registerMedia = useCallback((c: MediaClip): Promise<number> => new Promise((resolve, reject) => {
+    if (c.kind === 'image') {
+      const img = new Image();
+      img.onload = () => { mediaRef.current.set(c.id, img); resolve(c.duration); };
+      img.onerror = () => reject(new Error('Image could not be decoded'));
+      img.src = c.url;
+      return;
+    }
+    const v = document.createElement('video');
+    v.preload = 'auto'; v.playsInline = true; v.crossOrigin = 'anonymous';
+    v.onloadedmetadata = () => {
+      mediaRef.current.set(c.id, v);
+      // WebM from MediaRecorder can report Infinity until seeked to the end.
+      if (Number.isFinite(v.duration) && v.duration > 0) { resolve(v.duration); return; }
+      v.currentTime = 1e7;
+      v.ontimeupdate = () => { v.ontimeupdate = null; const d = v.duration; v.currentTime = 0; resolve(Number.isFinite(d) && d > 0 ? d : c.duration); };
+    };
+    v.onerror = () => reject(new Error('This video format cannot be played by the browser'));
+    v.src = c.url;
+  }), []);
+
+  const addClip = useCallback(async (c: MediaClip) => {
+    try {
+      const d = await registerMedia(c);
+      const clip = { ...c, duration: d, outPoint: d };
+      setClips(list => [...list, clip]);
+      setStatus(`Added ${c.name} (${d.toFixed(1)} s).`);
+    } catch (err) {
+      if (c.owned) URL.revokeObjectURL(c.url);
+      setStatus(`${c.name}: ${(err as Error).message}`);
+    }
+  }, [registerMedia]);
+
+  useEffect(() => {
+    if (!incoming || lastIncoming.current === incoming.url) return;
+    lastIncoming.current = incoming.url;
+    void addClip({ id: newId('clip'), name: incoming.name, kind: 'video', url: incoming.url, owned: false, duration: incoming.duration, inPoint: 0, outPoint: incoming.duration });
+  }, [incoming, addClip]);
+
+  const onFiles = async (files: FileList | null) => {
+    if (!files) return;
+    for (const f of Array.from(files).slice(0, 30)) {
+      const kind = f.type.startsWith('video/') ? 'video' : f.type.startsWith('image/') ? 'image' : null;
+      if (!kind) { setStatus(`${f.name}: not a video or image.`); continue; }
+      await addClip({ id: newId('clip'), name: f.name, kind, url: URL.createObjectURL(f), owned: true, duration: kind === 'image' ? 3 : 0, inPoint: 0, outPoint: kind === 'image' ? 3 : 0 });
+    }
+  };
+
+  const drawFrame = useCallback((t: number) => {
+    const c = canvasRef.current;
+    if (!c) return;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    const at = locate(clips, t);
+    if (at) {
+      const clip = clips[at.index];
+      const m = mediaRef.current.get(clip.id);
+      if (m) {
+        const mw = m instanceof HTMLVideoElement ? m.videoWidth : m.naturalWidth;
+        const mh = m instanceof HTMLVideoElement ? m.videoHeight : m.naturalHeight;
+        if (mw && mh) {
+          const s = Math.min(W / mw, H / mh);
+          ctx.drawImage(m, (W - mw * s) / 2, (H - mh * s) / 2, mw * s, mh * s);
+        }
+      }
+    }
+    for (const o of activeTitles(titles, t)) {
+      ctx.font = '800 64px Impact, "Arial Black", sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const y = o.position === 'top' ? 90 : o.position === 'center' ? H / 2 : H - 90;
+      ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.lineJoin = 'round';
+      ctx.strokeText(o.text, W / 2, y);
+      ctx.fillStyle = '#ffffff'; ctx.fillText(o.text, W / 2, y);
+    }
+  }, [clips, titles]);
+
+  const seekTo = useCallback(async (t: number) => {
+    const at = locate(clips, t);
+    if (at) {
+      const m = mediaRef.current.get(clips[at.index].id);
+      if (m instanceof HTMLVideoElement && Math.abs(m.currentTime - at.sourceTime) > 0.04) {
+        await new Promise<void>(res => { const done = () => { m.removeEventListener('seeked', done); res(); }; m.addEventListener('seeked', done); m.currentTime = at.sourceTime; setTimeout(done, 800); });
+      }
+    }
+    drawFrame(t);
+  }, [clips, drawFrame]);
+
+  useEffect(() => { if (!playing) void seekTo(Math.min(time, Math.max(0, total - 0.001))); }, [time, playing, seekTo, total]);
+
+  const pauseAll = () => { mediaRef.current.forEach(m => { if (m instanceof HTMLVideoElement) m.pause(); }); };
+
+  const stop = useCallback(() => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    activeRef.current = null;
+    mediaRef.current.forEach(m => { if (m instanceof HTMLVideoElement) m.pause(); });
+    setPlaying(false);
+  }, []);
+
+  useEffect(() => stop, [stop]);
+
+  const ensureAudio = () => {
+    if (!audioRef.current) {
+      const ctx = new AudioContext();
+      audioRef.current = { ctx, dest: ctx.createMediaStreamDestination(), sources: new Map() };
+    }
+    const a = audioRef.current;
+    for (const c of clips) {
+      const m = mediaRef.current.get(c.id);
+      if (m instanceof HTMLVideoElement && !a.sources.has(c.id)) {
+        const src = a.ctx.createMediaElementSource(m);
+        src.connect(a.dest); src.connect(a.ctx.destination);
+        a.sources.set(c.id, src);
+      }
+    }
+    void a.ctx.resume();
+    return a;
+  };
+
+  const play = (from: number, onDone?: () => void) => {
+    if (!clips.length) return;
+    stop();
+    ensureAudio();
+    setPlaying(true);
+    const start = performance.now() - from * 1000;
+    const step = (now: number) => {
+      const t = (now - start) / 1000;
+      if (t >= total) { pauseAll(); drawFrame(Math.max(0, total - 0.001)); setTime(total); stop(); onDone?.(); return; }
+      const at = locate(clips, t);
+      if (at) {
+        const clip = clips[at.index];
+        if (activeRef.current !== clip.id) {
+          pauseAll();
+          activeRef.current = clip.id;
+          const m = mediaRef.current.get(clip.id);
+          if (m instanceof HTMLVideoElement) { m.currentTime = at.sourceTime; void m.play().catch(() => setStatus('Playback was blocked by the browser.')); }
+        } else {
+          const m = mediaRef.current.get(clip.id);
+          if (m instanceof HTMLVideoElement && Math.abs(m.currentTime - at.sourceTime) > 0.35) m.currentTime = at.sourceTime;
+        }
+      }
+      drawFrame(t);
+      setTime(t);
+      rafRef.current = requestAnimationFrame(step);
+    };
+    rafRef.current = requestAnimationFrame(step);
+  };
+
+  const exportVideo = () => {
+    const c = canvasRef.current;
+    const mime = pickRecorderMime();
+    if (!c || !mime || typeof c.captureStream !== 'function') { setStatus('This browser cannot record video (MediaRecorder unavailable).'); return; }
+    const a = ensureAudio();
+    const stream = new MediaStream([...c.captureStream(30).getVideoTracks(), ...a.dest.stream.getAudioTracks()]);
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
+    const chunks: Blob[] = [];
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      stream.getVideoTracks().forEach(t => t.stop());
+      setRecording(false);
+      const blob = new Blob(chunks, { type: mime.split(';')[0] });
+      if (!blob.size) { setStatus('Recording produced no data.'); return; }
+      if (output) URL.revokeObjectURL(output.url);
+      setOutput({ url: URL.createObjectURL(blob), size: blob.size });
+      setStatus(`Exported ${(blob.size / 1024 / 1024).toFixed(2)} MB ${mime.split(';')[0]} · ${total.toFixed(1)} s · ${W}×${H}. Rendered in real time with clip audio.`);
+    };
+    setRecording(true);
+    setStatus('Recording in real time — keep this tab visible…');
+    rec.start(250);
+    play(0, () => setTimeout(() => rec.state !== 'inactive' && rec.stop(), 200));
+  };
+
+  const update = (id: string, f: (c: MediaClip) => MediaClip) => setClips(list => list.map(c => (c.id === id ? f(c) : c)));
+
+  const splitAtPlayhead = () => {
+    const at = locate(clips, time);
+    if (!at) return;
+    const c = clips[at.index];
+    const parts = splitClip(c, at.sourceTime, newId('clip'));
+    if (parts.length === 1) { setStatus('Move the playhead further from the clip edge to split.'); return; }
+    const m = mediaRef.current.get(c.id);
+    if (m instanceof HTMLVideoElement) {
+      // Each part needs its own element so both can be on the timeline.
+      void registerMedia({ ...(parts[1] as MediaClip), kind: c.kind, url: c.url, owned: false });
+    } else if (m) mediaRef.current.set(parts[1].id, m);
+    setClips(list => { const out = list.slice(); out.splice(at.index, 1, { ...c, ...parts[0] }, { ...c, ...parts[1] }); return out; });
+    setStatus(`Split ${c.name} at ${at.sourceTime.toFixed(2)} s.`);
+  };
+
+  const removeClip = (id: string) => {
+    const c = clips.find(x => x.id === id);
+    setClips(list => list.filter(x => x.id !== id));
+    mediaRef.current.delete(id);
+    if (c?.owned && !clips.some(x => x.id !== id && x.url === c.url)) URL.revokeObjectURL(c.url);
+  };
+
+  const btn = 'rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:bg-white/10 disabled:opacity-40';
+  const busy = playing || recording;
+  const offsets = clips.map((_, i) => clips.slice(0, i).reduce((a, c) => a + clipLength(c), 0));
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <section className="space-y-2">
+        <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-black p-3">
+          <canvas ref={canvasRef} data-testid="video-canvas" width={W} height={H} className="max-h-[56vh] max-w-full" />
+        </div>
+        <input aria-label="Video playhead" type="range" min={0} max={total || 1} step={0.01} value={Math.min(time, total)} disabled={!clips.length || busy} onChange={e => setTime(Number(e.target.value))} className="w-full" />
+        {/* Timeline strip */}
+        <div className="flex h-12 overflow-hidden rounded-lg border border-white/10 bg-white/5" aria-label="Timeline">
+          {clips.map((c, i) => {
+            const len = clipLength(c);
+            const left = offsets[i];
+            return (
+              <button key={c.id} title={`${c.name} · ${len.toFixed(1)} s`} onClick={() => { setSelected(c.id); setTime(left); }} style={{ width: `${total ? (len / total) * 100 : 0}%` }} className={`truncate border-r border-black/50 px-1 text-left text-[10px] font-bold ${c.id === selected ? 'bg-blue-500/50 text-white' : c.kind === 'image' ? 'bg-amber-500/25 text-amber-100' : 'bg-violet-500/25 text-violet-100'}`}>
+                {c.name}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label className={btn + ' cursor-pointer'}>Add clips / images…<input type="file" accept="video/*,image/*" multiple className="hidden" onChange={e => { void onFiles(e.target.files); e.target.value = ''; }} /></label>
+          <button className={btn} disabled={!clips.length || recording} onClick={() => (playing ? stop() : play(time >= total ? 0 : time))}>{playing ? 'Pause' : 'Play'}</button>
+          <button className={btn} disabled={!clips.length || busy} onClick={splitAtPlayhead}>Split at playhead</button>
+          <button className="rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-black text-white disabled:opacity-40" disabled={!clips.length || busy} onClick={exportVideo}>{recording ? 'Recording…' : 'Export video'}</button>
+          {output && <a className={btn} href={output.url} download="workbench-edit.webm">Download video</a>}
+          <span className="text-xs text-slate-400">{Math.min(time, total).toFixed(1)} / {total.toFixed(1)} s</span>
+        </div>
+        <p role="status" aria-live="polite" data-testid="video-status" className="text-xs text-slate-400">{status}</p>
+      </section>
+      <aside className="space-y-3 rounded-2xl border border-white/10 bg-[#0b1020] p-3">
+        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Clips ({clips.length})</p>
+        <div className="max-h-72 space-y-2 overflow-auto">
+          {clips.map((c, i) => (
+            <div key={c.id} className={`rounded-lg border p-2 text-xs ${c.id === selected ? 'border-blue-400/50 bg-blue-500/10' : 'border-white/10'}`}>
+              <div className="mb-1 flex items-center justify-between gap-1"><span className="truncate font-bold text-slate-200">{i + 1}. {c.name}</span><span className="text-slate-500">{clipLength(c).toFixed(1)} s</span></div>
+              {c.kind === 'video' ? (
+                <div className="grid grid-cols-2 gap-1">
+                  <label className="text-slate-400">In <input aria-label={`In point for ${c.name}`} type="number" step={0.1} min={0} value={Number(c.inPoint.toFixed(2))} disabled={busy} onChange={e => update(c.id, x => ({ ...x, ...trimClip(x, Number(e.target.value), x.outPoint) }))} className="w-full rounded bg-white/5 p-1 text-white" /></label>
+                  <label className="text-slate-400">Out <input aria-label={`Out point for ${c.name}`} type="number" step={0.1} min={0} value={Number(c.outPoint.toFixed(2))} disabled={busy} onChange={e => update(c.id, x => ({ ...x, ...trimClip(x, x.inPoint, Number(e.target.value)) }))} className="w-full rounded bg-white/5 p-1 text-white" /></label>
+                </div>
+              ) : (
+                <label className="text-slate-400">Seconds <input aria-label={`Duration for ${c.name}`} type="number" step={0.5} min={0.5} max={60} value={c.duration} disabled={busy} onChange={e => { const d = Math.max(0.5, Math.min(60, Number(e.target.value) || 3)); update(c.id, x => ({ ...x, duration: d, inPoint: 0, outPoint: d })); }} className="w-full rounded bg-white/5 p-1 text-white" /></label>
+              )}
+              <div className="mt-1 flex gap-1">
+                <button className={btn} disabled={busy || i === 0} onClick={() => setClips(l => moveItem(l, i, i - 1))} aria-label={`Move ${c.name} earlier`}>↑</button>
+                <button className={btn} disabled={busy || i === clips.length - 1} onClick={() => setClips(l => moveItem(l, i, i + 1))} aria-label={`Move ${c.name} later`}>↓</button>
+                <button className={btn} disabled={busy} onClick={() => removeClip(c.id)}>Remove</button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="border-t border-white/10 pt-3">
+          <div className="mb-2 flex items-center justify-between"><p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Titles</p><button className={btn} disabled={busy} onClick={() => setTitles(t => [...t, { id: newId('title'), text: 'Title', start: Math.min(time, Math.max(0, total - 1)), end: Math.min(time, Math.max(0, total - 1)) + 2.5, position: 'bottom' }])}>+ Title</button></div>
+          <div className="space-y-2">
+            {titles.map(o => (
+              <div key={o.id} className="space-y-1 rounded-lg border border-white/10 p-2 text-xs">
+                <input aria-label="Title text" value={o.text} onChange={e => setTitles(ts => ts.map(x => (x.id === o.id ? { ...x, text: e.target.value } : x)))} className="w-full rounded bg-white/5 p-1 text-white" />
+                <div className="grid grid-cols-3 gap-1">
+                  <input aria-label="Title start" type="number" step={0.1} min={0} value={o.start} onChange={e => setTitles(ts => ts.map(x => (x.id === o.id ? { ...x, start: Math.max(0, Number(e.target.value) || 0) } : x)))} className="rounded bg-white/5 p-1 text-white" />
+                  <input aria-label="Title end" type="number" step={0.1} min={0} value={o.end} onChange={e => setTitles(ts => ts.map(x => (x.id === o.id ? { ...x, end: Math.max(x.start + 0.1, Number(e.target.value) || 0) } : x)))} className="rounded bg-white/5 p-1 text-white" />
+                  <select aria-label="Title position" value={o.position} onChange={e => setTitles(ts => ts.map(x => (x.id === o.id ? { ...x, position: e.target.value as TitleOverlay['position'] } : x)))} className="rounded bg-white/5 p-1 text-white"><option value="top">Top</option><option value="center">Center</option><option value="bottom">Bottom</option></select>
+                </div>
+                <button className={btn} onClick={() => setTitles(ts => ts.filter(x => x.id !== o.id))}>Remove</button>
+              </div>
+            ))}
+          </div>
+        </div>
+        <p className="text-[11px] text-slate-500">Single-track editor for quick cuts. Multitrack compositing, keyframes, effects and audio automation are in the full Video studio.</p>
+      </aside>
+    </div>
+  );
+}
