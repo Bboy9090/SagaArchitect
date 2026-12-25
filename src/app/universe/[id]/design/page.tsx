@@ -68,6 +68,7 @@ import {
   type PhoenixRasterExportFormat,
 } from '@/lib/media-renderer';
 import type { Universe } from '@/lib/types';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 interface DesignStudioPageProps {
   params: Promise<{ id: string }>;
@@ -220,6 +221,7 @@ function buildSvg(document: PhoenixMediaDocument): string {
 
 export default function DesignStudioPage({ params }: DesignStudioPageProps) {
   const { id } = use(params);
+  const [loadError, setLoadError] = useState('');
   const [project, setProject] = useState<Universe | null>(null);
   const [history, setHistory] = useState<PhoenixDocumentHistory | null>(null);
   const [assets, setAssets] = useState<ProjectAsset[]>([]);
@@ -262,7 +264,11 @@ export default function DesignStudioPage({ params }: DesignStudioPageProps) {
         if (cancelled) return;
         setProject(loadedProject);
         setHistory(createDocumentHistory(loadedDocument));
-        if (isDbMode()) setAssets(await dbGetAssets(id));
+        if (isDbMode()) {
+          // Asset list is non-blocking: a failure is shown, and the rest of the studio still loads.
+          try { setAssets(await dbGetAssets(id)); }
+          catch (err) { setLoadError(loadErrorMessage(err)); }
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -657,6 +663,7 @@ export default function DesignStudioPage({ params }: DesignStudioPageProps) {
           </div>
         }
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
 
       {exportError && (
         <div className="mx-4 mt-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">

@@ -12,6 +12,7 @@ import { getScenes, getStoryboardPanels, saveStoryboardPanel, deleteStoryboardPa
 import type { Scene, StoryboardPanel } from '@/lib/types';
 import { isDbMode } from '@/lib/storage-mode';
 import {
+  dbGetProject,
   dbGetScenes,
   dbGetStoryboardPanels,
   dbSaveStoryboardPanel,
@@ -20,6 +21,7 @@ import {
   dbClearStoryboardPanelAsset,
   type ProjectAsset,
 } from '@/lib/db-client';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 interface StoryboardPageProps {
   params: Promise<{ id: string }>;
@@ -42,6 +44,7 @@ type ImageTab = 'draw' | 'asset';
 
 export default function StoryboardPage({ params }: StoryboardPageProps) {
   const { id } = use(params);
+  const [loadError, setLoadError] = useState('');
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialSceneId = searchParams.get('sceneId');
@@ -81,7 +84,8 @@ export default function StoryboardPage({ params }: StoryboardPageProps) {
 
   const fetchInitialData = useCallback(async () => {
     try {
-      const u = getUniverseById(id);
+      // Cloud projects live in the database, not this browser's local store.
+      const u = inDbMode ? await dbGetProject(id) : getUniverseById(id) || null;
       if (!u) {
         router.push('/dashboard');
         return;
@@ -93,8 +97,9 @@ export default function StoryboardPage({ params }: StoryboardPageProps) {
 
       // Load project assets in DB mode for the asset picker
       if (inDbMode) {
-        const assets = await dbGetAssets(id);
-        setProjectAssets(assets);
+        // Non-blocking: a failed asset list is shown; scenes and panels still load.
+        try { setProjectAssets(await dbGetAssets(id)); }
+        catch (err) { setLoadError(loadErrorMessage(err)); }
       }
 
       if (projectScenes.length > 0) {
@@ -104,7 +109,7 @@ export default function StoryboardPage({ params }: StoryboardPageProps) {
         setPanels(projectPanels);
       }
     } catch (err) {
-      console.error(err);
+      setLoadError(loadErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -126,7 +131,7 @@ export default function StoryboardPage({ params }: StoryboardPageProps) {
         setPanels(getStoryboardPanels(sceneId));
       }
     } catch (err) {
-      console.error(err);
+      setLoadError(loadErrorMessage(err));
     }
     router.replace(`/universe/${id}/storyboard?sceneId=${sceneId}`);
   };
@@ -303,7 +308,7 @@ export default function StoryboardPage({ params }: StoryboardPageProps) {
       }
       setPanels(prev => prev.filter(p => p.id !== panelId));
     } catch (err) {
-      console.error(err);
+      setLoadError(loadErrorMessage(err));
     }
   };
 
@@ -338,7 +343,7 @@ export default function StoryboardPage({ params }: StoryboardPageProps) {
       }
       setShowModal(false);
     } catch (err) {
-      console.error(err);
+      setLoadError(loadErrorMessage(err));
     }
   };
 
@@ -351,7 +356,7 @@ export default function StoryboardPage({ params }: StoryboardPageProps) {
       // Refresh panels list
       setPanels(await dbGetStoryboardPanels(selectedSceneId));
     } catch (err) {
-      console.error(err);
+      setLoadError(loadErrorMessage(err));
     } finally {
       setAttachingPanelId('');
     }
@@ -382,6 +387,7 @@ export default function StoryboardPage({ params }: StoryboardPageProps) {
           ) : null
         }
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
 
       <div className="px-6 py-6 max-w-7xl mx-auto">
         {scenes.length === 0 ? (

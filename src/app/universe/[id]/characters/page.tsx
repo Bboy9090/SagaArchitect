@@ -14,7 +14,8 @@ import type { Character } from '@/lib/types';
 
 // Storage mode helper & client
 import { isDbMode } from '@/lib/storage-mode';
-import { dbGetCharacters, dbSaveCharacter, dbDeleteCharacter } from '@/lib/db-client';
+import { dbGetCharacters, dbGetProject, dbSaveCharacter, dbDeleteCharacter } from '@/lib/db-client';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 interface CharactersPageProps {
   params: Promise<{ id: string }>;
@@ -22,6 +23,7 @@ interface CharactersPageProps {
 
 export default function CharactersPage({ params }: CharactersPageProps) {
   const { id } = use(params);
+  const [loadError, setLoadError] = useState('');
   const router = useRouter();
   const [characters, setCharacters] = useState<Character[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,17 +34,21 @@ export default function CharactersPage({ params }: CharactersPageProps) {
     try {
       if (isDbMode()) {
         setCharacters(await dbGetCharacters(id));
+        setLoadError('');
       } else {
         setCharacters(getCharacters(id));
       }
     } catch (err) {
-      console.error(err);
+      setLoadError(loadErrorMessage(err));
     }
   }, [id]);
 
   useEffect(() => {
     const timer = setTimeout(async () => {
-      const u = getUniverseById(id);
+      // Cloud projects live in the database, not this browser's local store.
+      let u = null;
+      try { u = isDbMode() ? await dbGetProject(id) : getUniverseById(id) || null; }
+      catch (err) { setLoadError(loadErrorMessage(err)); setLoading(false); return; }
       if (!u) { router.push('/dashboard'); return; }
       await fetchCharacters();
       setLoading(false);
@@ -59,7 +65,7 @@ export default function CharactersPage({ params }: CharactersPageProps) {
       }
       setCharacters(prev => prev.filter(c => c.id !== charId));
     } catch (err) {
-      console.error(err);
+      setLoadError(loadErrorMessage(err));
     }
   };
 
@@ -74,7 +80,7 @@ export default function CharactersPage({ params }: CharactersPageProps) {
       setCharacters(prev => [...prev, character]);
       setShowForm(false);
     } catch (err) {
-      console.error(err);
+      setLoadError(loadErrorMessage(err));
     }
   };
 
@@ -105,7 +111,7 @@ export default function CharactersPage({ params }: CharactersPageProps) {
         setCharacters(newChars);
       }
     } catch (err) {
-      console.error(err);
+      setLoadError(loadErrorMessage(err));
     } finally {
       setGenerating(false);
     }
@@ -135,6 +141,7 @@ export default function CharactersPage({ params }: CharactersPageProps) {
           </div>
         }
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
 
       <div className="px-6 py-6">
         {characters.length === 0 ? (

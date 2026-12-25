@@ -23,10 +23,11 @@ import {
 import { getStorageMode, setStorageMode, isDbMode } from '@/lib/storage-mode';
 import { dbGetProjects, dbCreateProject, dbDeleteProject, dbGetCharacters, dbSaveCharacter } from '@/lib/db-client';
 import { PhoenixBrand } from '@/components/brand/PhoenixBrand';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 type DashboardState = {
   universes: Universe[];
-  counts: Record<string, { chars: number; factions: number; events: number }>;
+  counts: Record<string, { chars: number | null; factions: number; events: number }>;
   mounted: boolean;
 };
 
@@ -51,6 +52,7 @@ export default function DashboardPage() {
     warnings: number;
   } | null>(null);
   const [migrationError, setMigrationError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState('');
 
   const { universes, counts, mounted } = state;
 
@@ -58,7 +60,14 @@ export default function DashboardPage() {
     const isDb = isDbMode();
     let all: Universe[] = [];
     if (isDb) {
-      all = await dbGetProjects();
+      try {
+        all = await dbGetProjects();
+      } catch (err) {
+        // Never show "no projects" for an outage: stop here and show the failure.
+        setLoadError(loadErrorMessage(err));
+        setState({ universes: [], counts: {}, mounted: true });
+        return;
+      }
     } else {
       all = getUniverses();
     }
@@ -66,9 +75,11 @@ export default function DashboardPage() {
     const c: DashboardState['counts'] = {};
     for (const u of all) {
       if (isDb) {
-        const dbChars = await dbGetCharacters(u.id);
+        let charCount: number | null = null;
+        try { charCount = (await dbGetCharacters(u.id)).length; }
+        catch (err) { setLoadError(loadErrorMessage(err)); }
         c[u.id] = {
-          chars: dbChars.length,
+          chars: charCount,
           factions: getFactions(u.id).length,
           events: getTimeline(u.id).length,
         };
@@ -80,6 +91,7 @@ export default function DashboardPage() {
         };
       }
     }
+    if (Object.values(c).every(v => v.chars !== null)) setLoadError('');
     setState({ universes: all, counts: c, mounted: true });
 
     // Check for legacy storage data
@@ -260,6 +272,7 @@ export default function DashboardPage() {
   return (
     <Navigation>
       <div className="min-h-screen">
+        {loadError && <LoadErrorBanner message={loadError} />}
         {/* Legacy Storage Migration Banner */}
         {legacyStats && migrationStep === 'idle' && (
           <div className="bg-gradient-to-r from-[#1a1505] via-[#2a220a] to-[#1a1505] border-b border-[#c9a84c]/30 px-8 py-4">
@@ -365,7 +378,7 @@ export default function DashboardPage() {
               </div>
             ))}
           </div>
-          {universes.length === 0 ? (
+          {loadError && universes.length === 0 ? null : universes.length === 0 ? (
             <div className="text-center py-24">
               <div className="text-5xl mb-6 text-blue-300">✦</div>
               <h2 className="text-2xl font-bold text-white mb-3">Your production slate is open</h2>
@@ -393,7 +406,7 @@ export default function DashboardPage() {
                   <UniverseCard
                     key={universe.id}
                     universe={universe}
-                    characterCount={counts[universe.id]?.chars ?? 0}
+                    characterCount={counts[universe.id] ? counts[universe.id].chars : 0}
                     factionCount={counts[universe.id]?.factions ?? 0}
                     eventCount={counts[universe.id]?.events ?? 0}
                     onDelete={handleDelete}

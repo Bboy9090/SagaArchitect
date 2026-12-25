@@ -8,7 +8,8 @@ import { getProductionTemplate } from '@/lib/production-templates';
 
 interface UniverseCardProps {
   universe: Universe;
-  characterCount?: number;
+  /** null = could not be loaded (shown as —, never as 0). */
+  characterCount?: number | null;
   factionCount?: number;
   eventCount?: number;
   onDelete?: (id: string) => void;
@@ -51,7 +52,7 @@ export function UniverseCard({ universe, characterCount = 0, factionCount = 0, e
 
       <div className="grid grid-cols-3 gap-2 pt-3 border-t border-[#c9a84c]/10">
         <div className="text-center">
-          <div className="text-lg font-bold text-blue-300">{characterCount}</div>
+          <div className="text-lg font-bold text-blue-300">{characterCount === null ? '—' : characterCount}</div>
           <div className="text-[10px] text-gray-500 uppercase tracking-widest">Characters</div>
         </div>
         <div className="text-center">

@@ -14,7 +14,8 @@ import type { Scene, CanonStatus } from '@/lib/types';
 
 // Storage mode helper & client
 import { isDbMode } from '@/lib/storage-mode';
-import { dbGetScenes, dbSaveScene, dbDeleteScene } from '@/lib/db-client';
+import { dbGetProject, dbGetScenes, dbSaveScene, dbDeleteScene } from '@/lib/db-client';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 interface ScenesPageProps {
   params: Promise<{ id: string }>;
@@ -22,6 +23,7 @@ interface ScenesPageProps {
 
 export default function ScenesPage({ params }: ScenesPageProps) {
   const { id } = use(params);
+  const [loadError, setLoadError] = useState('');
   const router = useRouter();
   const [projectName, setProjectName] = useState('');
   const [scenes, setScenes] = useState<Scene[]>([]);
@@ -39,17 +41,21 @@ export default function ScenesPage({ params }: ScenesPageProps) {
     try {
       if (isDbMode()) {
         setScenes(await dbGetScenes(id));
+        setLoadError('');
       } else {
         setScenes(getScenes(id));
       }
     } catch (err) {
-      console.error(err);
+      setLoadError(loadErrorMessage(err));
     }
   }, [id]);
 
   useEffect(() => {
     const timer = setTimeout(async () => {
-      const u = getUniverseById(id);
+      // Cloud projects live in the database, not this browser's local store.
+      let u = null;
+      try { u = isDbMode() ? await dbGetProject(id) : getUniverseById(id) || null; }
+      catch (err) { setLoadError(loadErrorMessage(err)); setLoading(false); return; }
       if (!u) {
         router.push('/dashboard');
         return;
@@ -89,7 +95,7 @@ export default function ScenesPage({ params }: ScenesPageProps) {
       }
       setScenes(prev => prev.filter(s => s.id !== sceneId));
     } catch (err) {
-      console.error(err);
+      setLoadError(loadErrorMessage(err));
     }
   };
 
@@ -116,7 +122,7 @@ export default function ScenesPage({ params }: ScenesPageProps) {
       await fetchScenes();
       setShowModal(false);
     } catch (err) {
-      console.error(err);
+      setLoadError(loadErrorMessage(err));
     }
   };
 
@@ -141,6 +147,7 @@ export default function ScenesPage({ params }: ScenesPageProps) {
           </Button>
         }
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
 
       <div className="px-6 py-6 max-w-5xl mx-auto">
         {scenes.length === 0 ? (
