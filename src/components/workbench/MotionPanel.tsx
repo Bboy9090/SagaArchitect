@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildPanelTour, sampleCamera, viewRect } from '@/lib/workbench/timeline';
 import { readingHold } from '@/lib/workbench/ai';
+import fixWebmDuration from 'fix-webm-duration';
 import type { MotionSource } from './model';
 
 const OUT_W = 1280, OUT_H = 720;
@@ -118,11 +119,14 @@ export function MotionPanel({ source, onSendToVideo }: { source: MotionSource | 
     const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
     const chunks: Blob[] = [];
     rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-    rec.onstop = () => {
+    const startedAt = performance.now();
+    rec.onstop = async () => {
       stream.getTracks().forEach(t => t.stop());
       setRecording(false);
-      const blob = new Blob(chunks, { type: mime.split(';')[0] });
-      if (!blob.size) { setStatus('Recording produced no data.'); return; }
+      const raw = new Blob(chunks, { type: mime.split(';')[0] });
+      if (!raw.size) { setStatus('Recording produced no data.'); return; }
+      // MediaRecorder WebM has no duration header; write it so players can show length and seek.
+      const blob = raw.type === 'video/webm' ? await fixWebmDuration(raw, Math.round(performance.now() - startedAt), { logger: false }) : raw;
       if (output) URL.revokeObjectURL(output.url);
       setOutput({ url: URL.createObjectURL(blob), size: blob.size, duration });
       setStatus(`Rendered ${(blob.size / 1024 / 1024).toFixed(2)} MB ${mime.split(';')[0]} · ${duration.toFixed(1)} s · ${dims[0]}×${dims[1]}. Rendered in real time.`);

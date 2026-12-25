@@ -1,7 +1,7 @@
 // Creator Workbench AI tools — browser + API test (Playwright + Chromium). Synthetic data only.
 // Server A (live path, no paid calls): node tests/e2e/mock_provider.js &
 //   AI_PROVIDER=openai OPENAI_API_KEY=dummy-local-mock OPENAI_BASE_URL=http://127.0.0.1:9911/v1 NEXTAUTH_SECRET=<s> npx next dev -p 3200
-// Server B (no provider, development): NEXTAUTH_SECRET=<s> npx next dev -p 3201 (separate checkout or after stopping A)
+// Server B (no provider): NEXTAUTH_SECRET=<s> npx next dev -p 3201 (separate checkout or after stopping A)
 // Run: NEXTAUTH_SECRET=<s> node tests/e2e/workbench-ai.e2e.mjs <mode: live|noprovider> <base-url> <out-dir>
 import { createRequire } from 'node:module';
 import { encode } from 'next-auth/jwt';
@@ -36,14 +36,16 @@ ok('malformed JSON rejected with 400', (await api.post('/api/generate/lettering'
 if (MODE === 'noprovider') {
   const img = await api.post('/api/generate/image', { data: { prompt: 'a castle in fog', size: '1536x1024' } });
   const body = await img.json();
-  const svg = Buffer.from(String(body.image).split(',')[1] || '', 'base64').toString('utf8');
-  ok('no provider (dev): image is a labelled MOCK placeholder', img.status() === 200 && img.headers()['x-phoenix-generation-mode'] === 'mock' && /MOCK IMAGE/.test(svg), img.headers()['x-phoenix-generation-mode']);
+  ok('no provider: AI Image is unavailable (503), returns no image', img.status() === 503 && body.code === 'AI_PROVIDER_NOT_CONFIGURED' && !body.image, `${img.status()} ${body.code}`);
   const let_ = await api.post('/api/generate/lettering', { data: { panels: [{ description: 'a' }, { description: 'b' }], premise: 'test' } });
   const lb = await let_.json();
-  ok('no provider (dev): lettering is labelled MOCK', let_.headers()['x-phoenix-generation-mode'] === 'mock' && lb.lettering.every(l => l.text.startsWith('[MOCK]')));
+  ok('no provider: AI Letterer is unavailable (503), returns no text', let_.status() === 503 && lb.code === 'AI_PROVIDER_NOT_CONFIGURED' && !lb.lettering, `${let_.status()} ${lb.code}`);
+  const st = await (await api.get('/api/workbench/ai-status')).json();
+  ok('ai-status reports no provider truthfully', st.ok === true && st.text === false && st.image === false && st.provider === null, JSON.stringify(st));
+  ok('ai-status requires sign-in', (await anon.get('/api/workbench/ai-status')).status() === 401);
   let last = 0;
   for (let i = 0; i < 20; i++) last = (await api.post('/api/generate/image', { data: { prompt: 'rate limit probe ' + i } })).status();
-  ok('AI Image rate limit enforced (20/hour per user → 429)', last === 429, String(last));
+  ok('AI Image rate limit enforced before anything else (20/hour per user → 429)', last === 429, String(last));
   results.forEach(r => console.log(r));
   process.exit();
 }
@@ -53,7 +55,16 @@ const project = { id: PID, name: 'AI Synthetic Saga', concept: '', genre: '', to
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
 await ctx.addCookies([cookie]);
-await ctx.addInitScript(([k, p]) => { if (!localStorage.getItem(k)) localStorage.setItem(k, JSON.stringify([p])); }, ['phoenix_projects', project]);
+const canonCharacters = [
+  { id: 'c-kai', universe_id: PID, faction_id: 'f-iron', name: 'Kai Jax', title: 'The Ash Runner', role: 'Courier who outruns the storm', motivations: 'Find his sister', fears: 'Fire', powers: 'Speed', weaknesses: 'Pride', relationships: [], arc_potential: '', status: 'alive', canon_status: 'canon' },
+  { id: 'c-sparse', universe_id: PID, name: 'Nameless Scout', title: '', role: '', motivations: '', fears: '', powers: '', weaknesses: '', relationships: [], arc_potential: '', status: 'alive', canon_status: 'draft' },
+];
+const canonFactions = [{ id: 'f-iron', universe_id: PID, name: 'Iron Market', type: 'guild', ideology: 'Profit', leader: '', territory: '', objective: '', allies: [], enemies: [], canon_status: 'canon' }];
+await ctx.addInitScript(([pid, p, chars, facs]) => {
+  if (!localStorage.getItem('phoenix_projects')) localStorage.setItem('phoenix_projects', JSON.stringify([p]));
+  localStorage.setItem(`phoenix_characters_${pid}`, JSON.stringify(chars));
+  localStorage.setItem(`phoenix_factions_${pid}`, JSON.stringify(facs));
+}, [PID, project, canonCharacters, canonFactions]);
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
@@ -72,6 +83,8 @@ await waitStatus(/with 4 panels/);
 
 // AI Image → new layer.
 await page.getByRole('tab', { name: 'AI', exact: true }).click();
+await page.waitForFunction(() => /AI provider: openai\. Lettering available\. Image generation available\./.test(document.querySelector('[data-testid=ai-availability]')?.textContent || ''));
+ok('AI tab shows the real provider status', true);
 await page.fill('[aria-label="Image prompt"]', 'a rooftop at night with neon signs');
 await page.click('button:has-text("Generate image")');
 await waitStatus(/AI image placed \(openai · gpt-image-1\)/);
@@ -97,6 +110,7 @@ await waitStatus(/AI Image failed: .*AI_PROVIDER_FAILED/);
 ok('provider HTTP 500 surfaces as failure, nothing placed', (await layers()).length === before);
 
 // AI Letterer → place balloons into the 4 panels.
+ok('Letterer offers real project canon with counts', await page.isVisible('text=Use project canon (2 characters, 1 factions, 0 locations, 0 lore rules)'));
 await page.fill('[aria-label="Scene premise"]', 'Two rivals meet on a rooftop');
 for (let i = 1; i <= 4; i++) await page.fill(`[aria-label="Panel ${i} description"]`, `beat ${i}`);
 await page.click('button:has-text("Write lettering")');
@@ -105,6 +119,9 @@ await page.click('button:has-text("Place all")');
 await waitStatus(/Placed 4 balloons\./);
 const balloonLayers = (await layers()).filter(t => t.startsWith('Balloon · Mock provider line'));
 ok('AI Letterer places one balloon per panel', balloonLayers.length === 4, balloonLayers.join(' | '));
+const calls = await (await fetch('http://127.0.0.1:9911/__calls')).json();
+const letterCall = calls.filter(c => c.prompt.includes('professional comic letterer')).pop();
+ok('Letterer prompt carries the project canon (character + faction)', letterCall && letterCall.prompt.includes('Kai Jax') && letterCall.prompt.includes('Iron Market'));
 
 // Motion auto-timing: dialogue lengthens holds.
 await page.click('button:has-text("Send to Motion")');
@@ -140,6 +157,20 @@ const cleaned = await px(360, 1000);
 ok('wand + Magic Erase removes the stroke', cleaned[0] > 200 && cleaned[1] > 200, cleaned.join(','));
 
 await page.locator('[data-testid=wb-canvas]').screenshot({ path: path.join(OUT, 'workbench-ai.png') });
+
+// Canon cards: real fields only.
+await page.getByRole('tab', { name: 'Cards', exact: true }).click();
+await page.selectOption('[aria-label="Character for card"]', 'c-kai');
+await page.click('[data-testid=canon-cards] button:has-text("Character card")');
+await waitStatus(/filled from canon: Kai Jax/);
+const cardLayers = await layers();
+ok('canon character card uses the real name and fields', cardLayers.includes('Text · Kai Jax') && cardLayers.some(t => t.startsWith('Text · The Ash Runner')), cardLayers.join(' | '));
+await page.locator('[data-testid=wb-canvas]').screenshot({ path: path.join(OUT, 'canon-card.png') });
+await page.selectOption('[aria-label="Character for card"]', 'c-sparse');
+await page.click('[data-testid=canon-cards] button:has-text("Trading card")');
+await waitStatus(/filled from canon: Nameless Scout/);
+const sparseText = (await layers()).filter(t => t.startsWith('Text ·'));
+ok('sparse character: no invented text — only the name and production', sparseText.length === 2 && sparseText.includes('Text · Nameless Scout') && sparseText.includes('Text · AI Synthetic Saga'), sparseText.join(' | '));
 ok('no uncaught page errors', errors.length === 0, errors.join(' | '));
 console.log(`browser: chromium ${browser.version()}`);
 results.forEach(r => console.log(r));

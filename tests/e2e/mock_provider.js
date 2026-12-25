@@ -6,7 +6,7 @@ const calls = [];
   let b = ''; req.on('data', c => b += c); req.on('end', () => {
     const body = JSON.parse(b || '{}'); const prompt = body.messages?.[0]?.content || body.prompt || '';
     const mode = (prompt.match(/\[\[mode:(\w+)\]\]/) || [])[1] || 'ok';
-    calls.push({ path: req.url, mode, hasCanon: prompt.includes('Ashen Veil') });
+    calls.push({ path: req.url, mode, hasCanon: prompt.includes('Ashen Veil'), prompt: String(prompt).slice(0, 6000) });
     if (req.url === '/__calls') { res.end(JSON.stringify(calls)); return; }
     const reply = c => res.end(JSON.stringify({ id: 'x', object: 'chat.completion', created: 0, model: body.model, choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: c } }] }));
     res.setHeader('content-type', 'application/json');

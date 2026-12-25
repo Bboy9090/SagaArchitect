@@ -40,3 +40,13 @@ export async function readJson(req: Request, maxBytes: number): Promise<unknown>
 export function badRequest(message: string, status = 400) {
   return NextResponse.json({ ok: false, code: status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INVALID_REQUEST', error: message }, { status, headers: noStore });
 }
+
+/** No AI provider configured: the feature is unavailable. No placeholder output in any environment. */
+export function aiUnavailable() {
+  return NextResponse.json({ ok: false, code: 'AI_PROVIDER_NOT_CONFIGURED', error: 'AI is not set up for this workspace. An administrator must configure an AI provider (OpenAI, Gemini or Groq).' }, { status: 503, headers: noStore });
+}
+
+/** A provider is configured but cannot generate images. */
+export function aiImageUnsupported(provider: string) {
+  return NextResponse.json({ ok: false, code: 'AI_IMAGE_UNSUPPORTED', error: `The configured AI provider (${provider}) cannot generate images. Configure OpenAI or Gemini for AI Image.` }, { status: 501, headers: noStore });
+}

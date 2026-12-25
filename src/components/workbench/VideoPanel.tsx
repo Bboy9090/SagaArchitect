@@ -13,6 +13,8 @@ import {
   type TitleOverlay,
 } from '@/lib/workbench/timeline';
 import { newId } from './model';
+import { FONT_DISPLAY } from '@/lib/workbench/fonts';
+import fixWebmDuration from 'fix-webm-duration';
 import { pickRecorderMime, type RenderedClip } from './MotionPanel';
 
 const W = 1280, H = 720;
@@ -103,7 +105,7 @@ export function VideoPanel({ incoming }: { incoming: RenderedClip | null }) {
       }
     }
     for (const o of activeTitles(titles, t)) {
-      ctx.font = '800 64px Impact, "Arial Black", sans-serif';
+      ctx.font = `400 72px ${FONT_DISPLAY}`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const y = o.position === 'top' ? 90 : o.position === 'center' ? H / 2 : H - 90;
       ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.lineJoin = 'round';
@@ -193,11 +195,14 @@ export function VideoPanel({ incoming }: { incoming: RenderedClip | null }) {
     const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
     const chunks: Blob[] = [];
     rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-    rec.onstop = () => {
+    const startedAt = performance.now();
+    rec.onstop = async () => {
       stream.getVideoTracks().forEach(t => t.stop());
       setRecording(false);
-      const blob = new Blob(chunks, { type: mime.split(';')[0] });
-      if (!blob.size) { setStatus('Recording produced no data.'); return; }
+      const raw = new Blob(chunks, { type: mime.split(';')[0] });
+      if (!raw.size) { setStatus('Recording produced no data.'); return; }
+      // MediaRecorder WebM has no duration header; write it so players can show length and seek.
+      const blob = raw.type === 'video/webm' ? await fixWebmDuration(raw, Math.round(performance.now() - startedAt), { logger: false }) : raw;
       if (output) URL.revokeObjectURL(output.url);
       setOutput({ url: URL.createObjectURL(blob), size: blob.size });
       setStatus(`Exported ${(blob.size / 1024 / 1024).toFixed(2)} MB ${mime.split(';')[0]} · ${total.toFixed(1)} s · ${W}×${H}. Rendered in real time with clip audio.`);

@@ -1,13 +1,20 @@
 'use client';
 
 import Link from 'next/link';
+// Shipped OFL fonts used by the Workbench canvas (see src/lib/workbench/fonts.ts).
+import '@fontsource/bangers/400.css';
+import '@fontsource/comic-neue/400.css';
+import '@fontsource/comic-neue/700.css';
+import '@fontsource/comic-neue/400-italic.css';
+import '@fontsource/comic-neue/700-italic.css';
 import { use, useEffect, useState } from 'react';
 import { Navigation } from '@/components/layout/Navigation';
 import { Header } from '@/components/layout/Header';
 import { Spinner } from '@/components/ui/Spinner';
-import { getUniverseById } from '@/lib/storage';
+import { getArcs, getCharacters, getFactions, getLocations, getLoreRules, getTimeline, getUniverseById } from '@/lib/storage';
+import type { CanonBlockInput } from '@/lib/lore-engine';
 import { isDbMode } from '@/lib/storage-mode';
-import { dbGetProject } from '@/lib/db-client';
+import { dbGetCharacters, dbGetProject } from '@/lib/db-client';
 import type { Universe } from '@/lib/types';
 import { PictureEditor } from '@/components/workbench/PictureEditor';
 import { MotionPanel, type RenderedClip } from '@/components/workbench/MotionPanel';
@@ -23,13 +30,29 @@ export default function CreatorWorkbenchPage({ params }: { params: Promise<{ id:
   const [tab, setTab] = useState<Tab>('picture');
   const [motionSource, setMotionSource] = useState<MotionSource | null>(null);
   const [videoIncoming, setVideoIncoming] = useState<RenderedClip | null>(null);
+  const [canon, setCanon] = useState<CanonBlockInput | null>(null);
+  const [canonNote, setCanonNote] = useState('');
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const next = isDbMode() ? await dbGetProject(id) : getUniverseById(id) || null;
-        if (!cancelled) setProject(next);
+        const db = isDbMode();
+        const next = db ? await dbGetProject(id) : getUniverseById(id) || null;
+        if (cancelled) return;
+        setProject(next);
+        if (next) {
+          // Real canon only. Database mode currently exposes characters; local mode has the full bible.
+          if (db) {
+            const characters = await dbGetCharacters(id).catch(() => null);
+            if (cancelled) return;
+            setCanon({ universe: next, characters: characters ?? [] });
+            setCanonNote(characters ? 'cloud: project + characters' : 'cloud characters could not be loaded');
+          } else {
+            setCanon({ universe: next, characters: getCharacters(id), factions: getFactions(id), locations: getLocations(id), timeline: getTimeline(id), lore_rules: getLoreRules(id), story_arcs: getArcs(id) });
+            setCanonNote('');
+          }
+        }
       } catch {
         if (!cancelled) setProject(null);
       } finally {
@@ -73,7 +96,7 @@ export default function CreatorWorkbenchPage({ params }: { params: Promise<{ id:
         </div>
         {/* Keep all three mounted so work isn't lost when switching tabs. */}
         <div hidden={tab !== 'picture'}>
-          <PictureEditor projectId={id} onSendToMotion={src => { setMotionSource(src); setTab('motion'); }} />
+          <PictureEditor projectId={id} canon={canon} canonNote={canonNote} onSendToMotion={src => { setMotionSource(src); setTab('motion'); }} />
         </div>
         <div hidden={tab !== 'motion'}>
           <MotionPanel source={motionSource} onSendToVideo={clip => { setVideoIncoming(clip); setTab('video'); }} />

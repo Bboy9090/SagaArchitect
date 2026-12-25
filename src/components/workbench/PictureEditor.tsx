@@ -1,7 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { buildCanonBlock, formatCanonBlockAsPrompt, type CanonBlockInput } from '@/lib/lore-engine';
+import { characterCardFill, fitCanonContext, type CardFill } from '@/lib/workbench/canon-cards';
 import { inpaint, dilateMask, type InpaintMode } from '@/lib/workbench/inpaint';
+import { FONT_DIALOGUE, FONT_DISPLAY, ensureWorkbenchFonts } from '@/lib/workbench/fonts';
 import { IMAGE_STYLES, floodSelect, wordCount, type ImageSize, type LetteringSuggestion } from '@/lib/workbench/ai';
 import {
   CARD_TEMPLATES,
@@ -30,15 +33,16 @@ import {
 
 type Tool = 'select' | 'brush' | 'eraser' | 'magic' | 'wand';
 type Side = 'picture' | 'ai' | 'comic' | 'letter' | 'stickers' | 'cards';
-type AiMode = 'live' | 'mock';
+interface AiStatus { text: boolean; image: boolean; provider: string | null; }
 
-/** POST JSON to a workbench AI route; reports whether the answer was live or a labelled mock. */
-async function callAi<T>(url: string, body: unknown): Promise<{ data: T; mode: AiMode }> {
+/** POST JSON to a workbench AI route. Anything not marked as live provider output is refused, never shown. */
+async function callAi<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   let data: Record<string, unknown> = {};
   try { data = await res.json(); } catch { /* handled below */ }
   if (!res.ok) throw new Error(typeof data.error === 'string' ? `${data.error}${data.code ? ` (${data.code})` : ''}` : `Request failed (HTTP ${res.status})`);
-  return { data: data as T, mode: res.headers.get('x-phoenix-generation-mode') === 'mock' ? 'mock' : 'live' };
+  if (res.headers.get('x-phoenix-generation-mode') !== 'live') throw new Error('The server did not return live AI output; nothing was placed');
+  return data as T;
 }
 
 function readingOrder<T extends { x: number; y: number; h: number }>(items: T[]): T[] {
@@ -98,7 +102,7 @@ function validateDoc(raw: unknown): WbDoc {
   return { width, height, objects, adjustments: adj };
 }
 
-export function PictureEditor({ projectId, onSendToMotion }: { projectId: string; onSendToMotion: (src: MotionSource) => void }) {
+export function PictureEditor({ projectId, onSendToMotion, canon = null, canonNote = '' }: { projectId: string; onSendToMotion: (src: MotionSource) => void; canon?: CanonBlockInput | null; canonNote?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const baseRef = useRef<HTMLCanvasElement | null>(null);
   const maskRef = useRef<HTMLCanvasElement | null>(null);
@@ -132,7 +136,17 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
   const [premise, setPremise] = useState('');
   const [tone, setTone] = useState('');
   const [panelNotes, setPanelNotes] = useState<Record<string, string>>({});
-  const [suggestions, setSuggestions] = useState<{ items: LetteringSuggestion[]; mode: AiMode } | null>(null);
+  const [suggestions, setSuggestions] = useState<LetteringSuggestion[] | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
+  const [aiStatusError, setAiStatusError] = useState<string | null>(null);
+  const [useCanon, setUseCanon] = useState(true);
+  const [cardCharacter, setCardCharacter] = useState('');
+  const canonCounts = useMemo(() => ({
+    characters: canon?.characters?.length ?? 0, factions: canon?.factions?.length ?? 0, locations: canon?.locations?.length ?? 0,
+    timeline: canon?.timeline?.length ?? 0, rules: canon?.lore_rules?.length ?? 0, arcs: canon?.story_arcs?.length ?? 0,
+  }), [canon]);
+  const canonHasContent = Object.values(canonCounts).some(n => n > 0);
+  const canonContext = useMemo(() => (canon && canonHasContent ? fitCanonContext(formatCanonBlockAsPrompt(buildCanonBlock(canon))) : ''), [canon, canonHasContent]);
 
   const ensureCanvases = useCallback((w: number, h: number, fill: string | null) => {
     if (!baseRef.current) baseRef.current = document.createElement('canvas');
@@ -173,6 +187,28 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
     }
     renderDoc(ctx, doc, { base: baseRef.current, mask: tool === 'magic' || tool === 'wand' ? maskRef.current : null, selectedId: tool === 'select' ? selectedId : null, images: getImage });
   }, [doc, selectedId, tick, tool, getImage]);
+
+  // Shipped fonts must be loaded before canvas text is drawn, or the browser silently substitutes.
+  useEffect(() => {
+    let cancelled = false;
+    ensureWorkbenchFonts().then(r => {
+      if (cancelled) return;
+      if (r.missing.length) setStatus(`Fonts failed to load: ${r.missing.join(', ')} — lettering will use a fallback until they load.`);
+      setTick(t => t + 1);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Real AI availability (configuration only) — fetched when the AI tab is opened.
+  useEffect(() => {
+    if (side !== 'ai' || aiStatus) return;
+    let cancelled = false;
+    fetch('/api/workbench/ai-status', { cache: 'no-store' })
+      .then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`); return j as AiStatus; })
+      .then(st => { if (!cancelled) { setAiStatus(st); setAiStatusError(null); } })
+      .catch(err => { if (!cancelled) setAiStatusError((err as Error).message); });
+    return () => { cancelled = true; };
+  }, [side, aiStatus]);
 
   const snapshot = useCallback((): Snapshot => {
     const b = baseRef.current;
@@ -414,7 +450,7 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
 
   const addText = () => {
     const scale = doc.width / 1200;
-    const o: TextObj = { id: newId('text'), kind: 'text', x: doc.width * 0.1, y: doc.height * 0.05, w: doc.width * 0.8, h: 140 * scale, text: 'Your title', font: 'Impact, "Arial Black", sans-serif', size: Math.round(90 * scale), color: '#ffffff', stroke: '#111111', strokeWidth: Math.round(8 * scale), bold: false, italic: false, uppercase: true, align: 'center' };
+    const o: TextObj = { id: newId('text'), kind: 'text', x: doc.width * 0.1, y: doc.height * 0.05, w: doc.width * 0.8, h: 140 * scale, text: 'Your title', font: FONT_DISPLAY, size: Math.round(90 * scale), color: '#ffffff', stroke: '#111111', strokeWidth: Math.round(8 * scale), bold: false, italic: false, uppercase: true, align: 'center' };
     addObject(o, 'Text added — edit it on the right.');
   };
 
@@ -424,7 +460,7 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
     addObject({ id: newId('sticker'), kind: 'image', x: doc.width / 2 - size / 2, y: doc.height / 2 - size / 2, w: size, h: size, src: stickerDataUrl(s), label: s.label }, `${s.label} sticker added.`);
   };
 
-  const applyCard = (id: string) => {
+  const applyCard = (id: string, fill?: CardFill) => {
     const t = CARD_TEMPLATES.find(c => c.id === id)!;
     pushHistory();
     ensureCanvases(t.width, t.height, t.background);
@@ -433,15 +469,28 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
       if (r.role === 'art' || r.role === 'border' || r.role === 'safe' || r.fill || r.stroke) {
         objects.push({ id: newId('frame'), kind: 'frame', ...r.rect, fill: r.fill ?? 'transparent', stroke: r.stroke ?? 'transparent', strokeWidth: r.stroke ? (r.role === 'safe' ? 3 : 10) : 0, radius: r.radius ?? 0, label: r.role });
       }
-      if (r.text) {
+      // From canon: real fields only; a region whose field is empty gets no text at all.
+      const text = !fill ? r.text
+        : r.role === 'title' || r.role === 'headline' ? fill.headline
+        : r.role === 'text' ? [fill.subtitle, fill.body].filter(Boolean).join('\n')
+        : r.role === 'stats' ? fill.stats
+        : r.role === 'footer' ? (canon?.universe?.name ?? '')
+        : '';
+      if (r.text && text) {
         const big = r.role === 'title' || r.role === 'headline';
         const size = Math.round(Math.min(r.rect.h * (big ? 0.55 : 0.42), t.width / (big ? 9 : 20)));
-        objects.push({ id: newId('text'), kind: 'text', ...r.rect, text: r.text, font: big ? 'Impact, "Arial Black", sans-serif' : 'Georgia, serif', size, color: r.fill && /^#f|^#e|^#fff/i.test(r.fill) ? '#111111' : '#ffffff', stroke: big ? '#000000' : 'transparent', strokeWidth: big ? Math.round(size / 12) : 0, bold: big, italic: false, uppercase: big, align: r.role === 'text' ? 'left' : 'center' });
+        objects.push({ id: newId('text'), kind: 'text', ...r.rect, text, font: big ? FONT_DISPLAY : FONT_DIALOGUE, size, color: r.fill && /^#f|^#e|^#fff/i.test(r.fill) ? '#111111' : '#ffffff', stroke: big ? '#000000' : 'transparent', strokeWidth: big ? Math.round(size / 12) : 0, bold: big, italic: false, uppercase: big, align: r.role === 'text' ? 'left' : 'center' });
       }
     }
     setDoc({ width: t.width, height: t.height, objects, adjustments: { ...NEUTRAL_ADJUSTMENTS } });
     setSelectedId(null);
-    setStatus(`${t.label}: ${t.note} Select the art frame → “Fill selected frame”.`);
+    setStatus(fill ? `${t.label} filled from canon: ${fill.headline}. Empty canon fields were left off the card. Select the art frame → “Fill selected frame” or AI Image.` : `${t.label}: ${t.note} Select the art frame → “Fill selected frame”.`);
+  };
+
+  const makeCanonCard = (templateId: 'character' | 'trading') => {
+    const c = canon?.characters?.find(x => x.id === cardCharacter);
+    if (!c) { setStatus('Pick a character from this production first.'); return; }
+    applyCard(templateId, characterCardFill(c, canon?.factions ?? []));
   };
 
   const setAdjust = (patch: Partial<Adjustments>) => setDoc(d => ({ ...d, adjustments: { ...d.adjustments, ...patch } }));
@@ -548,8 +597,8 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
     setAiBusy('image');
     setStatus('Generating image…');
     try {
-      const { data, mode } = await callAi<{ image: string; provider?: string; model?: string; note?: string }>('/api/generate/image', { prompt: aiPrompt, style: aiStyle, size: aiSize });
-      if (typeof data.image !== 'string' || !/^data:image\/(png|jpeg|webp|svg\+xml)[;,]/.test(data.image)) throw new Error('No image returned');
+      const data = await callAi<{ image: string; provider?: string; model?: string }>('/api/generate/image', { prompt: aiPrompt, style: aiStyle, size: aiSize });
+      if (typeof data.image !== 'string' || !/^data:image\/(png|jpeg|webp);base64,/.test(data.image)) throw new Error('No image returned');
       const img = await loadImage(data.image);
       imagesRef.current.set(data.image, img);
       pushHistory();
@@ -565,9 +614,7 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
         setDoc(d => ({ ...d, objects: [...d.objects, o] }));
         setSelectedId(o.id);
       }
-      setStatus(mode === 'mock'
-        ? `MOCK placeholder placed — ${data.note ?? 'no AI image provider configured'}. Configure OpenAI or Gemini for real images.`
-        : `AI image placed (${data.provider} · ${data.model}). Ctrl+Z to undo.`);
+      setStatus(`AI image placed (${data.provider} · ${data.model}). Ctrl+Z to undo.`);
     } catch (err) {
       setStatus('AI Image failed: ' + (err as Error).message + '. Nothing was changed.');
     } finally { setAiBusy(null); }
@@ -579,10 +626,10 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
     setAiBusy('letter');
     setStatus('Writing lettering…');
     try {
-      const { data, mode } = await callAi<{ lettering: LetteringSuggestion[] }>('/api/generate/lettering', { panels, premise, tone });
+      const data = await callAi<{ lettering: LetteringSuggestion[] }>('/api/generate/lettering', { panels, premise, tone, ...(useCanon && canonContext ? { canonContext } : {}) });
       if (!Array.isArray(data.lettering)) throw new Error('No lettering returned');
-      setSuggestions({ items: data.lettering, mode });
-      setStatus(mode === 'mock' ? `MOCK lettering (no AI provider configured): ${data.lettering.length} placeholder lines.` : `AI wrote ${data.lettering.length} lettering items — review, then Place all.`);
+      setSuggestions(data.lettering);
+      setStatus(`AI wrote ${data.lettering.length} lettering items — review, then Place all.`);
     } catch (err) {
       setStatus('AI Letterer failed: ' + (err as Error).message);
     } finally { setAiBusy(null); }
@@ -595,7 +642,7 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
     const presetFor: Record<string, string> = { speech: 'speech', thought: 'thought', shout: 'shout', whisper: 'whisper', caption: 'caption', radio: 'radio', sfx: 'sfx-pow' };
     const counts = new Map<number, number>();
     const objs: WbObject[] = [];
-    for (const sgg of suggestions.items) {
+    for (const sgg of suggestions) {
       const r = panelRect(sgg.panel);
       const k = counts.get(sgg.panel) ?? 0;
       counts.set(sgg.panel, k + 1);
@@ -610,7 +657,7 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
     }
     pushHistory();
     setDoc(d => ({ ...d, objects: [...d.objects, ...objs] }));
-    setStatus(`Placed ${objs.length} balloons${suggestions.mode === 'mock' ? ' (MOCK text — replace before publishing)' : ''}. Drag to adjust; edit text on the right.`);
+    setStatus(`Placed ${objs.length} balloons. Drag to adjust; edit text on the right.`);
     setSuggestions(null);
   };
 
@@ -743,6 +790,12 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
 
         {side === 'ai' && (
           <div className="space-y-4 text-xs">
+            <p data-testid="ai-availability" role="status" className={`rounded-lg p-2 font-bold ${aiStatus?.text ? 'bg-emerald-500/10 text-emerald-200' : 'bg-rose-500/10 text-rose-200'}`}>
+              {aiStatusError ? `AI status unavailable: ${aiStatusError}`
+                : !aiStatus ? 'Checking AI setup…'
+                : !aiStatus.text ? 'AI is not set up for this workspace — an administrator must configure an AI provider. AI tools are off; nothing will be faked.'
+                : `AI provider: ${aiStatus.provider}. Lettering available. ${aiStatus.image ? 'Image generation available.' : 'Image generation needs OpenAI or Gemini.'}`}
+            </p>
             <div className="space-y-2 rounded-xl border border-violet-400/30 bg-violet-500/10 p-2.5">
               <p className="font-black text-violet-100">AI Image</p>
               <textarea aria-label="Image prompt" rows={3} maxLength={1000} placeholder="A rain-soaked rooftop at night, neon signs, a hooded figure looking down…" value={aiPrompt} onChange={e => setAiPrompt(e.target.value)} className="w-full rounded-lg bg-white/5 p-2 text-sm text-white" />
@@ -757,7 +810,7 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
                   <option value="layer">New layer</option><option value="frame">Selected frame</option><option value="picture">Whole picture</option>
                 </select>
               </div>
-              <button className="w-full rounded-lg bg-violet-500 px-3 py-2 font-black text-white disabled:opacity-40" disabled={aiBusy !== null || aiPrompt.trim().length < 3} onClick={() => void generateImage()}>{aiBusy === 'image' ? 'Generating…' : 'Generate image'}</button>
+              <button className="w-full rounded-lg bg-violet-500 px-3 py-2 font-black text-white disabled:opacity-40" disabled={aiBusy !== null || aiPrompt.trim().length < 3 || !aiStatus?.image} onClick={() => void generateImage()}>{aiBusy === 'image' ? 'Generating…' : 'Generate image'}</button>
             </div>
             <div className="space-y-2 rounded-xl border border-amber-400/30 bg-amber-500/10 p-2.5">
               <p className="font-black text-amber-100">AI Letterer</p>
@@ -766,23 +819,42 @@ export function PictureEditor({ projectId, onSendToMotion }: { projectId: string
               {(framesInOrder().length ? framesInOrder().map((f, i) => ({ id: f.id, n: i + 1 })) : [{ id: 'page', n: 1 }]).map(({ id, n }) => (
                 <input key={id} aria-label={`Panel ${n} description`} placeholder={`Panel ${n}: what's shown?`} value={panelNotes[id] ?? ''} onChange={e => setPanelNotes(pn => ({ ...pn, [id]: e.target.value }))} className="w-full rounded-lg bg-white/5 p-1.5 text-white" />
               ))}
-              <button className="w-full rounded-lg bg-amber-500 px-3 py-2 font-black text-black disabled:opacity-40" disabled={aiBusy !== null} onClick={() => void generateLettering()}>{aiBusy === 'letter' ? 'Writing…' : 'Write lettering'}</button>
+              {canonHasContent ? (
+                <label className="flex items-start gap-2 text-amber-50/90"><input type="checkbox" checked={useCanon} onChange={e => setUseCanon(e.target.checked)} className="mt-0.5" />
+                  <span>Use project canon ({canonCounts.characters} characters, {canonCounts.factions} factions, {canonCounts.locations} locations, {canonCounts.rules} lore rules{canonNote ? ` · ${canonNote}` : ''})</span></label>
+              ) : <p className="text-amber-50/70">No canon recorded for this production yet — lettering will use only what you type here.</p>}
+              <button className="w-full rounded-lg bg-amber-500 px-3 py-2 font-black text-black disabled:opacity-40" disabled={aiBusy !== null || !aiStatus?.text} onClick={() => void generateLettering()}>{aiBusy === 'letter' ? 'Writing…' : 'Write lettering'}</button>
               {suggestions && (
                 <div className="space-y-1">
-                  {suggestions.mode === 'mock' && <p className="font-bold text-pink-300">MOCK — no AI provider configured</p>}
                   <ol className="max-h-40 space-y-1 overflow-auto">
-                    {suggestions.items.map((sg, i) => <li key={i} className="text-amber-50/90"><b>P{sg.panel}</b> · {sg.kind}{sg.speaker ? ` · ${sg.speaker}` : ''}: {sg.text}</li>)}
+                    {suggestions.map((sg, i) => <li key={i} className="text-amber-50/90"><b>P{sg.panel}</b> · {sg.kind}{sg.speaker ? ` · ${sg.speaker}` : ''}: {sg.text}</li>)}
                   </ol>
                   <div className="flex gap-1.5"><button className={btnOn} onClick={placeSuggestions}>Place all</button><button className={btn} onClick={() => setSuggestions(null)}>Discard</button></div>
                 </div>
               )}
             </div>
-            <p className="text-[11px] text-slate-500">AI tools use this production&apos;s configured AI provider, need you signed in, and are rate-limited. Without a provider you get clearly marked MOCK output in development only.</p>
+            <p className="text-[11px] text-slate-500">AI tools use this workspace&apos;s configured AI provider, need you signed in, and are rate-limited (20 images / 60 lettering requests per hour). If the provider fails, nothing is placed.</p>
           </div>
         )}
 
         {side === 'cards' && (
           <div className="grid grid-cols-1 gap-1.5">
+            <div className="space-y-1.5 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-2.5 text-xs" data-testid="canon-cards">
+              <p className="font-black text-emerald-100">From your canon</p>
+              {canonCounts.characters ? (
+                <>
+                  <select aria-label="Character for card" value={cardCharacter} onChange={e => setCardCharacter(e.target.value)} className="w-full rounded-lg bg-white/5 p-1.5 text-white">
+                    <option value="">Choose a character…</option>
+                    {canon!.characters!.map(c => <option key={c.id} value={c.id}>{c.name}{c.title ? ` — ${c.title}` : ''}</option>)}
+                  </select>
+                  <div className="flex gap-1.5">
+                    <button className={btn} disabled={!cardCharacter} onClick={() => makeCanonCard('character')}>Character card</button>
+                    <button className={btn} disabled={!cardCharacter} onClick={() => makeCanonCard('trading')}>Trading card</button>
+                  </div>
+                </>
+              ) : <p className="text-emerald-100/80">No characters in this production yet. Add them under Characters to build cards from real canon.</p>}
+            </div>
+            <p className={label}>Blank templates</p>
             {CARD_TEMPLATES.map(t => <button key={t.id} className={btn + ' text-left'} onClick={() => applyCard(t.id)}>{t.label}</button>)}
           </div>
         )}

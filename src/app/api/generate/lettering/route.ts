@@ -1,13 +1,13 @@
 /**
  * POST /api/generate/lettering — AI Letterer for the Creator Workbench.
  * Writes dialogue, captions and SFX for comic panels through the shared AI provider.
- * Signed-in + rate-limited. No provider: labelled mock in development, 503 in production-like.
+ * Signed-in + rate-limited. No provider: 503 AI_PROVIDER_NOT_CONFIGURED in every environment (no placeholder text).
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getAiProvider, hasConfiguredAiProvider } from '@/lib/ai-provider';
-import { aiProviderFailureResponse, mockGenerationResponse } from '@/lib/ai-generation-policy';
-import { AiInputError, buildLetteringPrompt, mockLettering, parseLetteringOutput, parseLetteringRequest } from '@/lib/workbench/ai';
-import { badRequest, guardAiRequest, readJson } from '@/lib/workbench/ai-route-guard';
+import { aiProviderFailureResponse } from '@/lib/ai-generation-policy';
+import { AiInputError, buildLetteringPrompt, parseLetteringOutput, parseLetteringRequest } from '@/lib/workbench/ai';
+import { aiUnavailable, badRequest, guardAiRequest, readJson } from '@/lib/workbench/ai-route-guard';
 
 export async function POST(req: NextRequest) {
   const guard = await guardAiRequest(req, 'aiLettering');
@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (!hasConfiguredAiProvider()) {
-    return mockGenerationResponse({ lettering: mockLettering(request) });
+    return aiUnavailable();
   }
 
   try {

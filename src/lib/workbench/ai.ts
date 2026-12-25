@@ -1,7 +1,7 @@
 /**
  * Creator Workbench AI helpers — pure functions shared by the API routes and the UI.
- * Prompt building, strict validation of model output, and clearly labelled mock data.
- * Nothing here calls a provider; routes do that through the shared ai-provider + policy.
+ * Prompt building and strict validation of model output. There is no mock or placeholder output:
+ * when no provider is available the routes report that truthfully (503/501).
  */
 
 import type { BalloonKind } from './presets';
@@ -79,16 +79,6 @@ export function parseLetteringOutput(content: string, panelCount: number): Lette
   return out;
 }
 
-/** Development-only placeholder lettering. Routes label it with x-phoenix-generation-mode: mock. */
-export function mockLettering(req: LetteringRequest): LetteringSuggestion[] {
-  const out: LetteringSuggestion[] = [];
-  for (const p of req.panels) {
-    if (p.index === 1) out.push({ panel: 1, kind: 'caption', speaker: '', text: `[MOCK] ${req.premise ? req.premise.slice(0, 80) : 'Scene opens.'}` });
-    out.push({ panel: p.index, kind: 'speech', speaker: 'MOCK', text: `[MOCK] Placeholder line for panel ${p.index} — no AI provider configured.` });
-  }
-  return out;
-}
-
 // ───────────────────────────── AI Image ─────────────────────────────
 
 export const IMAGE_SIZES = ['1024x1024', '1536x1024', '1024x1536'] as const;
@@ -139,16 +129,6 @@ function atobSafe(s: string): string {
   const clean = s.replace(/\s/g, '');
   const pad = clean.length % 4 ? clean + '='.repeat(4 - (clean.length % 4)) : clean;
   return typeof atob === 'function' ? atob(pad) : Buffer.from(pad, 'base64').toString('binary');
-}
-
-const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-
-/** Development-only placeholder, visibly marked MOCK so it can never pass as generated art. */
-export function mockImageDataUrl(req: ImageRequest): string {
-  const [w, h] = req.size.split('x').map(Number);
-  const text = esc(req.prompt.slice(0, 90));
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs><pattern id="p" width="48" height="48" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="24" height="48" fill="#2b2140"/></pattern></defs><rect width="100%" height="100%" fill="#1b1530"/><rect width="100%" height="100%" fill="url(#p)"/><text x="50%" y="44%" text-anchor="middle" font-family="Arial,sans-serif" font-size="${Math.round(w / 9)}" font-weight="900" fill="#ff4d8d">MOCK IMAGE</text><text x="50%" y="56%" text-anchor="middle" font-family="Arial,sans-serif" font-size="${Math.round(w / 40)}" fill="#e7defa">No AI image provider configured</text><text x="50%" y="64%" text-anchor="middle" font-family="Arial,sans-serif" font-size="${Math.round(w / 48)}" fill="#a99cc7">${text}</text></svg>`;
-  return 'data:image/svg+xml;base64,' + (typeof btoa === 'function' ? btoa(Array.from(new TextEncoder().encode(svg), c => String.fromCharCode(c)).join('')) : Buffer.from(svg, 'utf8').toString('base64'));
 }
 
 // ───────────────────────────── On-device helpers ─────────────────────────────

@@ -173,10 +173,10 @@ test('AI letterer: request validation, prompt and strict output parsing', () => 
   assert.throws(() => A.parseLetteringOutput('{"lettering":[{"panel":9,"text":"x"}]}', 2), /no usable/);
   const many = A.parseLetteringOutput(JSON.stringify({ lettering: Array(10).fill({ panel: 1, kind: 'speech', text: 'a' }) }), 1);
   assert.equal(many.length, 4);
-  assert.ok(A.mockLettering(req).every(l => l.text.startsWith('[MOCK]')));
+  assert.equal(A.mockLettering, undefined, 'no placeholder lettering generator may ship');
 });
 
-test('AI image: request validation, style prompt, output verification, labelled mock', () => {
+test('AI image: request validation, style prompt, output verification, no placeholder generator', () => {
   assert.throws(() => A.parseImageRequest({ prompt: 'hi' }), /at least 3/);
   assert.throws(() => A.parseImageRequest({ prompt: 'x'.repeat(1001) }), /too long/);
   const r = A.parseImageRequest({ prompt: ' a  cat ', size: '999x999', style: 'nope' });
@@ -189,10 +189,7 @@ test('AI image: request validation, style prompt, output verification, labelled 
   assert.throws(() => A.verifyImageBase64(Buffer.from('<svg onload=alert(1)>' + ' '.repeat(40)).toString('base64')), /unsupported/);
   assert.throws(() => A.verifyImageBase64(undefined), /no image/);
   assert.throws(() => A.verifyImageBase64(png, 10), /size limit/);
-  const mock = A.mockImageDataUrl({ prompt: '<script>x</script>', size: '1536x1024', style: 'none' });
-  const svgText = Buffer.from(mock.split(',')[1], 'base64').toString('utf8');
-  assert.match(svgText, /MOCK IMAGE/); assert.match(svgText, /width="1536"/);
-  assert.ok(!svgText.includes('<script>'), 'prompt must be escaped');
+  assert.equal(A.mockImageDataUrl, undefined, 'no placeholder image generator may ship');
 });
 
 test('magic wand flood select and reading-time holds', () => {
@@ -210,4 +207,32 @@ test('magic wand flood select and reading-time holds', () => {
   const tour = T.buildPanelTour([{ x: 0, y: 0, w: 10, h: 10 }, { x: 10, y: 0, w: 10, h: 10 }], 20, 10, { establish: 1, move: 1, hold: 2, holds: [5] });
   assert.equal(tour[3].t - tour[2].t, 5); // panel 1 uses its own hold
   assert.equal(tour[5].t - tour[4].t, 2); // panel 2 falls back to default
+});
+
+test('Workbench ships only real materials: shipped fonts, outlined sticker lettering, no mock paths', async () => {
+  const fs = await import('node:fs');
+  assert.equal(P.FONT_DISPLAY, '"Bangers", sans-serif');
+  assert.equal(P.FONT_DIALOGUE, '"Comic Neue", sans-serif');
+  const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+  for (const dep of ['@fontsource/bangers', '@fontsource/comic-neue', 'fix-webm-duration']) assert.ok(pkg.dependencies[dep], dep + ' must be a runtime dependency');
+  for (const s of P.STICKERS) assert.ok(!/<text/.test(s.svg), `sticker ${s.id} must not depend on fonts`);
+  for (const p of P.LETTERING_PRESETS) assert.ok(p.font === P.FONT_DISPLAY || p.font === P.FONT_DIALOGUE, p.id);
+  const routes = ['src/app/api/generate/image/route.ts', 'src/app/api/generate/lettering/route.ts'].map(f => fs.readFileSync(f, 'utf8'));
+  for (const r of routes) { assert.doesNotMatch(r, /mockGenerationResponse|mockImage|mockLettering/); assert.match(r, /aiUnavailable/); }
+});
+
+const C = await import('../src/lib/workbench/canon-cards.ts');
+
+test('canon character cards use only real filled-in fields', () => {
+  const full = { id: 'c1', universe_id: 'u', faction_id: 'f1', name: 'Kai Jax', title: 'The Ash Runner', role: 'Courier who outruns the storm', motivations: 'Find his sister', fears: 'Fire', powers: 'Speed', weaknesses: 'Pride', relationships: [], arc_potential: '', status: 'alive', canon_status: 'canon' };
+  const fill = C.characterCardFill(full, [{ id: 'f1', name: 'Iron Market' }]);
+  assert.equal(fill.headline, 'Kai Jax'); assert.equal(fill.subtitle, 'The Ash Runner');
+  assert.equal(fill.body, 'Courier who outruns the storm\nFaction: Iron Market\nWants: Find his sister\nFears: Fire');
+  assert.equal(fill.stats, 'Power: Speed  ·  Weakness: Pride');
+  const sparse = C.characterCardFill({ ...full, title: '', role: '', motivations: '', fears: '', powers: '', weaknesses: '', faction_id: undefined }, []);
+  assert.deepEqual(sparse, { headline: 'Kai Jax', subtitle: '', body: '', stats: '' }, 'empty fields stay empty — nothing invented');
+  const long = 'x\n'.repeat(10000);
+  const fitted = C.fitCanonContext(long, 12000);
+  assert.ok(fitted.length <= 12000 + 60 && fitted.endsWith('[Canon truncated to fit the request limit.]'));
+  assert.equal(C.fitCanonContext('short'), 'short');
 });

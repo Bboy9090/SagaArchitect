@@ -1,14 +1,15 @@
 /**
  * POST /api/generate/image — AI Image for the Creator Workbench (text-to-image).
  * Uses the selected provider's images endpoint (OpenAI or Gemini). Signed-in + rate-limited.
- * No image-capable provider: labelled MOCK placeholder in development, 503 in production-like.
+ * No provider: 503 AI_PROVIDER_NOT_CONFIGURED. Text-only provider (Groq/Ollama): 501 AI_IMAGE_UNSUPPORTED.
+ * Same in every environment — never a placeholder image.
  * Provider errors and unverifiable output return 502 AI_PROVIDER_FAILED — never a substitute image.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { configuredAiProviderName, getAiImageProvider } from '@/lib/ai-provider';
-import { aiProviderFailureResponse, isProductionLikeGenerationEnvironment, mockGenerationResponse } from '@/lib/ai-generation-policy';
-import { AiInputError, buildImagePrompt, mockImageDataUrl, parseImageRequest, verifyImageBase64 } from '@/lib/workbench/ai';
-import { badRequest, guardAiRequest, readJson } from '@/lib/workbench/ai-route-guard';
+import { aiProviderFailureResponse } from '@/lib/ai-generation-policy';
+import { AiInputError, buildImagePrompt, parseImageRequest, verifyImageBase64 } from '@/lib/workbench/ai';
+import { aiImageUnsupported, aiUnavailable, badRequest, guardAiRequest, readJson } from '@/lib/workbench/ai-route-guard';
 
 export async function POST(req: NextRequest) {
   const guard = await guardAiRequest(req, 'aiImage');
@@ -26,10 +27,7 @@ export async function POST(req: NextRequest) {
   const image = getAiImageProvider();
   if (!image) {
     const textOnly = configuredAiProviderName();
-    if (textOnly && isProductionLikeGenerationEnvironment()) {
-      return NextResponse.json({ ok: false, code: 'AI_IMAGE_UNSUPPORTED', error: `The configured AI provider (${textOnly}) has no image generation. Configure OpenAI or Gemini for AI Image.` }, { status: 501, headers: { 'cache-control': 'no-store' } });
-    }
-    return mockGenerationResponse({ image: mockImageDataUrl(request), size: request.size, note: textOnly ? `${textOnly} has no image endpoint` : 'no AI provider configured' });
+    return textOnly ? aiImageUnsupported(textOnly) : aiUnavailable();
   }
 
   try {
