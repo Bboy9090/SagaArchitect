@@ -103,3 +103,32 @@ test('recorder cancellation and unexpected stop never resolve a partial download
     }
   }
 });
+
+test('decoded seeks never treat metadata or a timer as a successful frame', async () => {
+  const { seekDecodedFrame } = await import('../src/lib/workbench/recording.ts');
+  class Media extends EventTarget {
+    readyState = 1; videoWidth = 1920; videoHeight = 1080; currentTime = 0; seeking = false; error = null;
+    pause() {}
+  }
+  const neverReady = new Media();
+  await assert.rejects(seekDecodedFrame(neverReady, 1, undefined, 30), /timed out/);
+  assert.equal(neverReady.currentTime, 0, 'seek not attempted on metadata alone');
+  const stalled = new Media();
+  stalled.readyState = 2;
+  Object.defineProperty(stalled, 'currentTime', {get: () => 0, set: () => { stalled.seeking = true; }});
+  await assert.rejects(seekDecodedFrame(stalled, 1, undefined, 30), /timed out/);
+  const media = new Media();
+  media.readyState = 2;
+  let t=0;
+  Object.defineProperty(media, 'currentTime', {get:()=>t,set:value=>{
+    t=value; media.seeking=true; media.readyState=1; media.dispatchEvent(new Event('seeked'));
+    setTimeout(()=>{media.seeking=false;media.readyState=2;media.dispatchEvent(new Event('loadeddata'));}, 15);
+  }});
+  await seekDecodedFrame(media, 1.25, undefined, 100);
+  assert.equal(media.currentTime, 1.25);
+  assert.equal(media.readyState, 2);
+  const controller = new AbortController();
+  const interrupted = seekDecodedFrame(new Media(), 1, controller.signal, 100);
+  controller.abort('superseded preview');
+  await assert.rejects(interrupted, /superseded preview/);
+});

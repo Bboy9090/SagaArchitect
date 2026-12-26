@@ -326,3 +326,122 @@ seek timeout is retained as an intermittent failure. Candidate static
 qualification: release foundation 42/42, Creator Workbench 17/17,
 real FFmpeg 3/3, typecheck, lint, ZIES, source metadata identity and
 diff check all passed. Local review candidate only; no extra SHA pushed.
+
+## 2026-12-26 ET — separated Motion capture, decoded seek admission, visible reference playback
+
+**REAL — REMOTE VERIFIED:** Starting local SHA
+`1690de915fb6111fdd3ac08c81e793d5f40d0031` (clean prior checkpoint).
+PR #194 remains open, draft, unmerged and at exact authorized remote SHA
+`00202108728e7a0cfece3a165989bf20d13ce5f6`; three observed workflows
+success. Main remains `4502837b72b827fca403cb8b90dba329ff8c7c54`.
+No new push, merge, deployment, spending or release promotion.
+
+**REAL — AUTOMATED TESTED:** Firefox 153 Linux actually negotiates VP8,
+not VP9 or H.264; WebCodecs VideoEncoder is unavailable. A real
+5-second 1080p probe using an existing synthetic comic showed 142/144
+visible canvas draws encoded, 140/142 detached, 140/142 detached with
+preview, and 149/150 lower-bitrate detached. No unsupported codec, extra
+dependency or lower production bitrate was adopted. Motion export now
+uses a separate detached same-resolution canvas with change-driven capture
+and independent timer deadlines, while visible preview updates at roughly
+4 Hz. Actual encoded frame cadence improved **without offline frame
+duplication or bitrate reduction**. Video retains fixed sampler and
+original capture path; earlier black-source experiment stays rejected.
+
+**REAL — AUTOMATED TESTED:** Preview no longer falsely succeeds when
+an 800 ms timer fires. Cancellation supersedes pending preview requests,
+and readiness requires real decoded frame data, valid dimensions, actual
+target time and non-seeking state. Finalization rejects a recording unless
+a real video element decodes it and seeks to midpoint and back. The new
+test also verifies four independent seek targets on each exported blob;
+rapid editor scrubbing compares the source imagery and actual drawn media
+time. Unit negatives cover metadata-only, stuck seek, misleading early seek
+event, and cancellation. No timeout is silently accepted.
+
+| Actual full browser run | Decoded raw Motion frames / duration | Motion FPS (gate >=23) | Edited FPS | Functional result |
+| --- | --- | --- | --- | --- |
+| Firefox 720 initial | 282 / 10.308 s | 27.36 | 17.08 | 48/48 |
+| Firefox 1080 initial | 267 / 10.334 s | 25.84 | 16.15 | 48/48 |
+| Chromium 1080 forced MP4 initial | 279 / 10.294333 s | 27.10 | 21.17 | 48/48 |
+| Firefox 720 final | 298 / 10.310 s | 28.90 | 17.25 | 50/50 |
+| Firefox 1080 final | 283 / 10.321 s | 27.42 | 17.15 | 50/50 |
+| Chromium 1080 forced MP4 final | 291 / 10.298233 s | 28.26 | 23.67 | 50/50 |
+
+The intermediate repeat Motion trials met the 23 FPS gate at 28.33,
+28.31 and 28.76 FPS, but their newly added rapid-scrub comparison timed out
+on all three. The targeted Firefox diagnostic captured the actual last
+draw at 0.75 seconds, readyState 4, no seeking; independently decoded
+FFmpeg-downscaled pixels differed from the canvas-sampled pixels by mean
+23.98, so FFmpeg's resampling was not a suitable exact canvas comparison.
+The final test retained independent FFmpeg decoded-source checks and added
+a separately loaded and sought browser reference through the same sampling
+geometry plus a strict actual drawn timestamp/readyState assertion. Result:
+mean pixel difference **0** at 0.75 s in all three final runs, each with
+four verified seeks per exported file. No observed seek timeout in the final
+matrix; arbitrary input/browser reliability is not certified. Prior failed
+comparisons and diagnosis are retained. Raw WebM still issues unknown-size
+element warnings while independently decoding. The named performance gate
+is Motion; Firefox edited Video output remains below 23 FPS and is NOT
+qualified at that rate.
+
+**REAL — WINDOWED NATIVE REFERENCE RUNTIME:** Both named Windows hosts
+verified exact reference bytes SHA-256
+`5fbc7e126e01f0c84d15ee25aa60dc36008c006822ba87cf9f7cf32bee3454cc`,
+3.000 s 1920×1080 H.264/AAC. WPF MediaElement in the interactive user's
+session, visible window, unmuted at 25% player volume, three consecutive
+MediaEnded events per host. Laptop initial process receipt could not be
+collected (no session found), rerun persisted JSON to its temp path.
+
+| Host | Opened / ended | Window reported visible | Samples | Wall |
+| --- | --- | --- | --- | --- |
+| DESKTOP-KS051V0 | true / 3 | true | 81 | 9.6787 s |
+| bj-90 | true / 3 | true | 83 | 9.8445 s |
+
+System volume unchanged. Owner indicated availability to observe both
+machines and subsequently explicitly confirmed **moving video and clear
+tone on both computers**. This closes physical display and audible output
+for the exact reference playback on those two hosts, not calibration or GPU
+decode. The input is a reference fixture, not a new source-derived film.
+Mac offline. No iPhone USB transport detected (Bluetooth audio/device
+entries only); no ADB located on Windows PATH or tested SDK path. Local
+WebKit launch failed on libgtk-4 and libgraphene missing. Safari, QuickTime
+and the full native mobile editor remain blocked unless actual device
+access/observation becomes available. No new software installed.
+Owner also explicitly reported moving video and audible tone on Android
+using Chrome or a native player after receiving the exact reference MP4.
+That is owner-observed reference playback only: exact device model, player
+choice, downloaded byte readback and full editor recording are not verified.
+
+Static checks: release foundation 43/43; creator 17/17; real FFmpeg 3/3;
+typecheck, lint, ZIES, source metadata identity and diff check passed.
+No hosted build or staging migration run.
+
+
+**REAL — MOBILE VIEWPORT EMULATION:** Desktop Chromium at 390×844 touch
+viewport passed 52/52 including actual dispatched touch strokes for Magic
+Erase, authenticated tab taps, 720p forced MP4 Motion export at 28.95 FPS,
+rapid scrubbing mean pixel difference zero, real decode, cancellation and
+no uncaught page errors. First mobile viewport harness timed out because
+the brush control scrolled below the canvas after coordinates were
+calculated; corrected test scrolls the real canvas into view and uses
+CDP touch events, rather than weakening the erase gate. This is an
+emulated touch/viewport run, not Android or iOS hardware qualification.
+
+**REAL — EXACT NEW SOURCE MASTER DEVICE-HOST PLAYBACK:** The final
+1080p Firefox edits were normalized to H.264 24 CFR (Motion and Video).
+Edited master `e487dec35a0d4cd0cf68a1bdd5c41701a0e0455b59abedf547f9e1ab74793bfe`,
+286624 bytes; 85 frames / 3.541667 s, AAC under measurement gate (no
+fabricated audio). Both Windows hosts verified exact bytes and native
+WinRT geometry, midpoint 1.771 s, progression and terminal state.
+DESKTOP-KS051V0 wall 3.5886 s, 107 distinct positions; bj-90 wall
+3.5995 s, 105 distinct positions. bj-90 initially received incomplete
+bytes due asynchronous append; checksum failed closed, no playback
+attempted. Chunk hash diagnosis isolated missing second chunk; sent just
+that chunk separately and reassembled a fresh path, full SHA verified,
+then actual native playback passed. Failed original retained. WinRT
+new-source run is muted/offscreen; the separate owner-observed audible
+reference is deliberately not presented as sound from the silent edit.
+
+The Mac remained offline on repeated device inventory checks after the
+owner indicated intent to wake it. No genuine Safari, QuickTime or native
+mobile editor session yet; hold release and keep candidate local.

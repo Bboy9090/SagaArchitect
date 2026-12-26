@@ -57,8 +57,8 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
     return () => { cancelled = true; imgRef.current = null; setReady(false); };
   }, [source]);
 
-  const drawAt = useCallback((t: number) => {
-    const c = canvasRef.current, img = imgRef.current;
+  const drawAt = useCallback((t: number, target?: HTMLCanvasElement) => {
+    const c = target ?? canvasRef.current, img = imgRef.current;
     if (!c || !img || !source || !keys.length) return;
     const [ow, oh] = dims;
     if (c.width !== ow) c.width = ow;
@@ -95,16 +95,23 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
   useEffect(() => { recordingRef.current?.cancel('Recording interrupted because the source page changed.'); }, [source]);
   useEffect(() => { if (!active) recordingRef.current?.cancel('Recording interrupted because the Workbench tab changed.'); }, [active]);
 
-  const play = (onDone?: () => void) => {
+  const play = (onDone?: () => void, captureCanvas?: HTMLCanvasElement) => {
     stop();
     if (duration <= 0) return;
     setPlaying(true);
     const start = performance.now();
     const pacer = createFramePacer(start, 0, duration);
+    let lastPreview = -Infinity;
     const step = (now: number) => {
       const frame = pacer.tick(now);
       if (frame) {
-        drawAt(frame.time);
+        drawAt(frame.time, captureCanvas);
+        // Keep the visible preview responsive without tying the capture surface
+        // to CSS scaling/compositor updates or duplicating every expensive paint.
+        if (captureCanvas && (frame.done || now - lastPreview >= 250)) {
+          drawAt(frame.time);
+          lastPreview = now;
+        }
         lastPaintRef.current = frame.time;
         if (frame.progress) setTime(frame.time);
         if (frame.done) { stop(); onDone?.(); return; }
@@ -118,11 +125,14 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
     const c = canvasRef.current;
     if (!c || recordingRef.current) return;
     try {
-      drawAt(0);
-      const session = startRecording(c, [], dims[0] === 1920 ? 10_000_000 : 6_000_000, 'motion-comic', (blob, ms) => fixWebmDuration(blob, ms, { logger: false }), 'canvas-changes');
+      const captureCanvas = document.createElement('canvas');
+      captureCanvas.width = dims[0]; captureCanvas.height = dims[1];
+      captureCanvas.dataset.testid = 'motion-recording-canvas';
+      drawAt(0, captureCanvas);
+      const session = startRecording(captureCanvas, [], dims[0] === 1920 ? 10_000_000 : 6_000_000, 'motion-comic', (blob, ms) => fixWebmDuration(blob, ms, { logger: false }), 'canvas-changes');
       recordingRef.current = session;
       setRecording(true);
-      setStatus('Recording in real time — keep this tab visible…');
+      setStatus('Recording in real time — preview updates periodically; keep this tab visible…');
       void session.result.then(({ blob, mime, filename, duration: encodedDuration }) => {
         if (recordingRef.current !== session) return;
         if (output) URL.revokeObjectURL(output.url);
@@ -133,7 +143,7 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
       }).finally(() => {
         if (recordingRef.current === session) { recordingRef.current = null; setRecording(false); }
       });
-      play(session.finish);
+      play(session.finish, captureCanvas);
     } catch (err) {
       recordingRef.current?.cancel();
       setStatus(err instanceof Error ? err.message : 'Could not start recording.');

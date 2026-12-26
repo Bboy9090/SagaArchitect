@@ -1,3 +1,78 @@
+// Wait for an observable decoded-frame postcondition, not a timer firing or
+// metadata alone. Polling also handles browsers which coalesce media events.
+const FRAME_EVENTS = ['loadedmetadata', 'loadeddata', 'canplay', 'seeked', 'timeupdate', 'durationchange'];
+
+export function waitForDecodedMedia(
+  media: HTMLVideoElement,
+  ready: () => boolean,
+  signal?: AbortSignal,
+  timeoutMs = 10000,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const settle = (error?: Error) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      clearInterval(poll);
+      for (const event of FRAME_EVENTS) media.removeEventListener(event, check);
+      media.removeEventListener('error', fail);
+      signal?.removeEventListener('abort', abort);
+      if (error) reject(error); else resolve();
+    };
+    const fail = () => settle(new Error('Video frame could not be decoded.'));
+    const abort = () => settle(new Error(String(signal?.reason || 'Video preparation interrupted.')));
+    const check = () => {
+      if (signal?.aborted) { abort(); return; }
+      if (media.error) { fail(); return; }
+      if (ready()) settle();
+    };
+    const timer = setTimeout(() => settle(new Error('Decoded video frame timed out. No unverified frame was accepted.')), timeoutMs);
+    const poll = setInterval(check, 50);
+    for (const event of FRAME_EVENTS) media.addEventListener(event, check);
+    media.addEventListener('error', fail);
+    signal?.addEventListener('abort', abort, { once: true });
+    check();
+  });
+}
+
+function hasFrame(media: HTMLVideoElement) {
+  return !media.seeking && media.readyState >= 2 && media.videoWidth > 0 && media.videoHeight > 0;
+}
+
+/** Pause, wait for initial decoded media, then seek and verify the target. */
+export async function seekDecodedFrame(media: HTMLVideoElement, target: number, signal?: AbortSignal, timeoutMs = 10000): Promise<void> {
+  if (!Number.isFinite(target) || target < 0) throw new Error('Invalid video seek target.');
+  media.pause();
+  // Seeking before initial current data is available can stall in Firefox.
+  await waitForDecodedMedia(media, () => hasFrame(media), signal, timeoutMs);
+  if (signal?.aborted) throw new Error(String(signal.reason || 'Video preparation interrupted.'));
+  if (Math.abs(media.currentTime - target) > 0.04) media.currentTime = target;
+  await waitForDecodedMedia(media, () => hasFrame(media) && Math.abs(media.currentTime - target) <= 0.04, signal, timeoutMs);
+}
+
+/** Never admit a download based on a valid header and finite duration alone. */
+export async function verifyRecordedMedia(blob: Blob, signal?: AbortSignal): Promise<number> {
+  const media = document.createElement('video');
+  const url = URL.createObjectURL(blob);
+  media.preload = 'auto';
+  media.muted = true;
+  media.playsInline = true;
+  try {
+    media.src = url;
+    await waitForDecodedMedia(media, () => hasFrame(media) && Number.isFinite(media.duration) && media.duration > 0, signal);
+    const duration = media.duration;
+    await seekDecodedFrame(media, duration / 2, signal);
+    // A seek event/metadata on its own does not prove current decoded data.
+    await seekDecodedFrame(media, 0, signal);
+    return duration;
+  } finally {
+    media.removeAttribute('src');
+    media.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 // Shared Workbench recording contract. The requested MIME is only a negotiation
 // hint: never name a downloadable file until its recorded container is checked.
 export type RecordingMime = 'video/webm' | 'video/mp4';
@@ -90,29 +165,6 @@ export interface RecordingSession {
 }
 
 
-// The recorder wall clock estimates WebM header duration, but the actual
-// finalized clip must expose finite, positive media metadata before handoff.
-function readDuration(blob: Blob): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const media = document.createElement('video');
-    const url = URL.createObjectURL(blob);
-    const done = (error?: Error) => {
-      clearTimeout(timer);
-      const duration = media.duration;
-      media.onloadedmetadata = null; media.ondurationchange = null; media.onerror = null;
-      media.removeAttribute('src'); media.load();
-      URL.revokeObjectURL(url);
-      if (error) reject(error); else resolve(duration);
-    };
-    const check = () => { if (Number.isFinite(media.duration) && media.duration > 0) done(); };
-    const timer = setTimeout(() => done(new Error('Could not verify the recorded video duration. No video was saved.')), 10000);
-    media.preload = 'metadata';
-    media.onloadedmetadata = check; media.ondurationchange = check;
-    media.onerror = () => done(new Error('The finalized video could not be decoded. No video was saved.'));
-    media.src = url;
-  });
-}
-
 // Audio tracks can belong to the reusable audio mixer; stop only the canvas
 // tracks owned by this export. Unexpected stops must never publish partial clips.
 export function startRecording(canvas: HTMLCanvasElement, audioTracks: MediaStreamTrack[], bitrate: number, basename: string, repairWebm: WebmRepair, captureMode: 'fixed-30' | 'canvas-changes' = 'fixed-30'): RecordingSession {
@@ -129,6 +181,7 @@ export function startRecording(canvas: HTMLCanvasElement, audioTracks: MediaStre
   try { rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrate }); }
   catch (err) { videoTracks.forEach(track => track.stop()); throw err; }
   const chunks: Blob[] = [];
+  const verification = new AbortController();
   let settled = false, finished = false, elapsedMs = 0;
   let startedAt = 0;
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
@@ -145,6 +198,7 @@ export function startRecording(canvas: HTMLCanvasElement, audioTracks: MediaStre
   const cancel = (reason = 'Recording interrupted. No partial video was saved.') => {
     if (settled) return;
     settled = true;
+    verification.abort(reason);
     cleanup();
     if (rec.state !== 'inactive') { try { rec.stop(); } catch { /* already failed */ } }
     rejectResult(new Error(reason));
@@ -161,7 +215,7 @@ export function startRecording(canvas: HTMLCanvasElement, audioTracks: MediaStre
       const blob = checked.mime === 'video/webm' ? await repairWebm(checked.blob, elapsedMs) : checked.blob;
       if (!blob.size || await detectRecordingMime(blob) !== checked.mime) throw new Error('Video finalization produced an invalid container.');
       const typed = new Blob([blob], { type: checked.mime });
-      const duration = await readDuration(typed);
+      const duration = await verifyRecordedMedia(typed, verification.signal);
       if (settled) return;
       settled = true;
       resolveResult({ ...checked, blob: typed, duration });

@@ -16,42 +16,10 @@ import { newId } from './model';
 import { FONT_DISPLAY } from '@/lib/workbench/fonts';
 import fixWebmDuration from 'fix-webm-duration';
 import type { RenderedClip } from './MotionPanel';
-import { startRecording, type RecordingSession } from '@/lib/workbench/recording';
+import { startRecording, seekDecodedFrame, type RecordingSession } from '@/lib/workbench/recording';
 import { createFramePacer } from '@/lib/workbench/frame-pacing';
 
 interface MediaClip extends SequenceClip { kind: 'video' | 'image'; url: string; owned: boolean; }
-
-// Metadata alone is not a decoded frame; starting the recorder too early can
-// capture black video beneath a correctly rendered title.
-function primeVideoFrame(media: HTMLVideoElement, target: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const events = ['loadeddata', 'canplay', 'seeked', 'timeupdate'];
-    const settle = (error?: Error) => {
-      clearTimeout(timer);
-      for (const event of events) media.removeEventListener(event, check);
-      media.removeEventListener('error', fail);
-      signal.removeEventListener('abort', abort);
-      if (error) reject(error); else resolve();
-    };
-    const check = () => {
-      if (!media.seeking && media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-          Math.abs(media.currentTime - target) <= 0.04) settle();
-    };
-    const fail = () => settle(new Error('Clip frame could not be decoded. No partial video was saved.'));
-    const abort = () => settle(new Error(String(signal.reason || 'Recording interrupted.')));
-    const timer = setTimeout(() => settle(new Error('Clip frame preparation timed out. No partial video was saved.')), 10000);
-    for (const event of events) media.addEventListener(event, check);
-    media.addEventListener('error', fail);
-    signal.addEventListener('abort', abort, { once: true });
-    if (signal.aborted) { abort(); return; }
-    try {
-      if (media.error) { fail(); return; }
-      media.pause();
-      if (Math.abs(media.currentTime - target) > 0.04) media.currentTime = target;
-      check();
-    } catch { fail(); }
-  });
-}
 
 export function VideoPanel({ incoming, active = true }: { active?: boolean; incoming: RenderedClip | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -61,6 +29,7 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
   const lastPaintRef = useRef(0);
   const recordingRef = useRef<RecordingSession | null>(null);
   const preparingRef = useRef<AbortController | null>(null);
+  const previewSeekRef = useRef<AbortController | null>(null);
   const activeRef = useRef<string | null>(null);
   const lastIncoming = useRef<string | null>(null);
   const [clips, setClips] = useState<MediaClip[]>([]);
@@ -152,18 +121,25 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
     }
   }, [clips, titles, W, H, scale]);
 
-  const seekTo = useCallback(async (t: number) => {
+  const seekTo = useCallback(async (t: number, signal: AbortSignal) => {
     const at = locate(clips, t);
     if (at) {
       const m = mediaRef.current.get(clips[at.index].id);
-      if (m instanceof HTMLVideoElement && Math.abs(m.currentTime - at.sourceTime) > 0.04) {
-        await new Promise<void>(res => { const done = () => { m.removeEventListener('seeked', done); res(); }; m.addEventListener('seeked', done); m.currentTime = at.sourceTime; setTimeout(done, 800); });
-      }
+      if (m instanceof HTMLVideoElement) await seekDecodedFrame(m, at.sourceTime, signal);
+      else if (!m?.complete || !m.naturalWidth) throw new Error('The selected clip is not ready.');
     }
-    drawFrame(t);
+    if (!signal.aborted) drawFrame(t);
   }, [clips, drawFrame]);
 
-  useEffect(() => { if (!playing) void seekTo(Math.min(time, Math.max(0, total - 0.001))); }, [time, playing, seekTo, total]);
+  useEffect(() => {
+    if (playing || recording || !active) return;
+    const controller = new AbortController();
+    previewSeekRef.current = controller;
+    void seekTo(Math.min(time, Math.max(0, total - 0.001)), controller.signal).catch(err => {
+      if (!controller.signal.aborted) setStatus(err instanceof Error ? err.message : 'Preview seek failed.');
+    });
+    return () => { controller.abort(); if (previewSeekRef.current === controller) previewSeekRef.current = null; };
+  }, [time, playing, recording, active, seekTo, total]);
 
   const pauseAll = () => { mediaRef.current.forEach(m => { if (m instanceof HTMLVideoElement) m.pause(); }); };
 
@@ -207,6 +183,7 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
 
   const play = (from: number, onDone?: () => void) => {
     if (!clips.length || total <= from) return;
+    previewSeekRef.current?.abort();
     stop();
     ensureAudio();
     setPlaying(true);
@@ -241,6 +218,7 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
   const exportVideo = async () => {
     const c = canvasRef.current;
     if (!c || recordingRef.current || preparingRef.current || !clips.length) return;
+    previewSeekRef.current?.abort();
     const controller = new AbortController();
     preparingRef.current = controller;
     setRecording(true);
@@ -250,7 +228,7 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
       const a = ensureAudio();
       await Promise.all(clips.map(async clip => {
         const media = mediaRef.current.get(clip.id);
-        if (media instanceof HTMLVideoElement) await primeVideoFrame(media, clip.inPoint, controller.signal);
+        if (media instanceof HTMLVideoElement) await seekDecodedFrame(media, clip.inPoint, controller.signal);
         else if (!media?.complete || !media.naturalWidth) throw new Error(clip.name + ': source frame is unavailable.');
       }));
       if (controller.signal.aborted) throw new Error(String(controller.signal.reason));

@@ -48,12 +48,21 @@ Motion and Video now cap the wall-clock canvas presentation schedule at
 30 paint slots per second, omit missed slots rather than burst catch-up,
 and update progress at roughly 10 Hz. Motion preview still follows the
 compositor; Motion export uses timer deadlines and captures actual canvas
-changes rather than independent 30 Hz sampling. Video keeps its existing
+changes on a dedicated, detached canvas at the selected native resolution.
+The visible preview repaints at roughly 4 Hz during export so CSS layout and
+compositor activity do not throttle the recording surface. Video keeps its existing
 compositor-paced, fixed 30 Hz capture path and waits for source video frames at
 clip in-points before starting the recorder; cancelled or failed preparation
-does not replace the previous download. The alternative Video timer/change-mode
+does not replace the previous download. A decoded-frame predicate checks
+readyState, dimensions, actual time and no pending seek. Preview seeks cancel
+superseded requests rather than accepting a timeout. A finalized recording
+must decode, seek to the midpoint, and seek back before a new download is
+admitted. The alternative Video timer/change-mode
 capture experiment produced missing source imagery and was not retained.
-These are scheduling changes, **not** a guaranteed encoded FPS. The local 24 CFR verification remains separate.
+These are scheduling changes, **not** a guaranteed encoded FPS. The named
+23 FPS target qualifies raw Motion recording only; edited Video has separate
+measured rates (Firefox was still below 23 FPS). The local 24 CFR verification
+remains separate and cannot restore lost animation.
 
 The script independently probes the encoded media and decodes all video frame
 timestamps before publishing to the requested local path. It requires exact
@@ -119,3 +128,26 @@ MediaEnded events for the separately tested whole-second reference fixture,
 but reported 3 s for the 3.5 s edited master on the tested hosts; that legacy
 player mismatch is a real qualification failure. Neither muted, offscreen
 test proves speaker loudness, hardware decode, or visible presentation.
+
+
+### Mobile and visible player qualification
+
+`WORKBENCH_MOBILE_VIEWPORT=1` selects a 390×844 touch viewport in the
+desktop Chromium E2E harness. It is a layout/touch smoke, not native Android,
+iOS or Safari qualification. The Mac, genuine Safari/QuickTime and USB-connected
+mobile devices need separate, exact-source receipts. Local Playwright WebKit in
+the available runner could not launch because GTK4 and Graphene libraries are
+missing; no new dependencies were installed.
+
+On an interactive Windows host running Windows PowerShell in STA mode:
+
+```powershell
+.\tests\e2e\workbench-native-windows-visible.ps1 -Path reference-master.mp4 -ExpectedSha256 $referenceSha -ReceiptPath $receiptPath
+```
+
+This is an opt-in, visible, unmuted, up-to-three-play reference fixture test
+at 25% **player** volume. It verifies exact bytes, native geometry, real
+playback progression and completion in a visible window. It does not change
+system volume. The person physically present must attest separately that
+the moving picture and tone were actually visible/audible; the runtime receipt
+alone does not prove the physical panel or acoustic speaker output.
