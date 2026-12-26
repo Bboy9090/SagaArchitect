@@ -568,3 +568,90 @@ identity and whitespace checks all exited zero. No hosted build/migration,
 distribution/signing or store qualification was invoked. The generated
 Next AGENTS.md append and Python bytecode refresh were removed by restoring
 only the original tracked baseline bytes.
+
+## 2026-12-26 — next Firefox source/clock qualification wave (local review)
+
+Authority: owner explicitly approved exact remote commit
+`22682eacd120abeaadbf3eaf10a44c3bc523d767` only. Existing branch
+`fix/workbench-recording-container-20261225`, draft PR #194 remains open,
+unmerged; independent GitHub and Windows git ls-remote agreed; unchanged main
+`4502837b72b827fca403cb8b90dba329ff8c7c54`.
+Fan-Favorite Foundation 51907294375, Product identity 51907294363, desktop
+integrity 51907294409 all passed on that exact remote head. The following
+source changes are local-only. AGENTS, ZERO_ILLUSION_STANDARD, BRAND_POLICY
+and identity read; separate INTEGRITY_POLICY.md was not present.
+
+### Actual failure and correction
+
+Two distinct prior Firefox failures were reproduced. Independent FFprobe on an
+earlier nominal 4.015 s WebM found last audio packet endpoint ~3.719 s and
+video endpoint ~3.698 s; both tracks were short despite repaired metadata.
+In new admission-only 720p repeats the graph was running but advanced only
+3.816/3.843 s over 4.032/4.015 s wall clock. Both were refused. Root cause of
+intermittent backend/encoder starvation is not proved; private Linux PulseAudio
+loopback sink is a test environment, not a physical speaker.
+
+Require sustained 250 ms audio render progress, again after all seeks, preserve
+existing 120 ms completion/150 ms decoded audio coverage gates, and expose
+measured error values. Playback latency preference was evaluated (real 48 kHz
+sink), not represented as a guaranteed performance fix. Its initial 1080p trial
+admitted a nominal four-second file with the second source missing (15/23,
+16.69 raw FPS; independent blue-pixel and 700 Hz checks failed). This exposes
+the insufficiency of just the graph duration and container metadata. Added
+per-source playback/decoded-frame/trim-end coverage admission; no repeated
+capture-time drift seeks, and no successful output for skipped or stalled
+video sources. Unit stubs are explicitly simulations; real E2E fault injection
+held the second source play pending and on existing real decoder/recorder
+returned "blue-700.webm: source playback clock stalled. No partial video was
+saved." No download; export re-enabled. This does not certify arbitrary
+content or eliminate all possible decoder defects.
+
+### Exact retained code runtime evidence (local Firefox 153 / Chromium)
+
+| Run | Raw encoded FPS | Checks |
+|---|---:|---|
+| Firefox 720p two-tone first | 24.41 | 23/23 |
+| Firefox 720p two-tone repeat | 24.60 | 23/23 |
+| Firefox 1080p two-tone first | 23.39 | 23/23 |
+| Firefox 1080p two-tone repeat | 19.69 | 22/23; FPS FAIL |
+| Chromium 1080p forced actual MP4 | 29.58 | 23/23 |
+| Firefox injected source stall | n/a | 5/5 negative |
+| Firefox real unavailable audio backend | n/a | 5/5 negative |
+| Firefox full 720p | Motion 25.02, edited 24.96 | 51/51 |
+| Firefox full 1080p | Motion 22.48, edited 20.02 | 49/51; two FPS FAIL |
+
+All admitted two-tone guarded specimens passed independent pixel, motion,
+actual decoded spectral cut and nonmonotonic seek checks, including the
+low-FPS specimen. Full matrix rapid scrub and decoded seeks passed both
+resolutions; cancellation retained the previous valid file. Initial full-test
+harness attempt lacked its output directory (ENOENT); rerun used precreated
+directory. Separate full-bleed copy optimization rejected two 1080p exports
+for incomplete source trim coverage; reverted, remaining trial interrupted
+rather than called a pass. All experiments and failures retained privately.
+No raw FPS was raised by postprocessing, no test threshold relaxed. Firefox
+720p target demonstrated in all retained-candidate runs; 1080p remains
+intermittent and not release-qualified.
+
+### Physical playback
+
+Previous exact source-derived 1080p master
+`c552f8857c372e1a45c5f494c04ac188761fa0711c84c6d8ff4f415e315cbec7`
+(24 CFR, -16.01 LUFS) was re-hashed locally. In addition to earlier exact-hash
+Windows visible/unmuted receipts, the owner confirmed the named exact master
+played moving picture and both clear tones on Android and iPhone/iPad.
+Mobile receipt is owner-observed, not independently hash-measured or native
+editor instrumentation; player/version not established. Mac remained offline;
+Safari/QuickTime/macOS and native mobile editor gate still open. No merge,
+deployment, publication or spending. Release HOLD.
+
+Static final source: 54/54 release foundation, 20/20 creator/media (17 creator
+and 3 actual FFmpeg), TypeScript, lint, ZIES and source identity contract all
+pass. No production build or live provider qualification performed.
+New actual passed guarded Firefox 1080 source (94 decoded frames / 4.019 s)
+was independently normalized and verified to 1920x1080 H.264/AAC,
+96 frames at 24 CFR / 4.000 s, -16.02 LUFS, -14.6 dBTP, decoded audio
+start/end timing within 50 ms. SHA-256
+`97dc18d02ed0dc9a7cf9b54a0edc54c5668736b07b3ce4e3d916375a566d643e`.
+Independent FFmpeg pixel and spectral samples of the actual master passed;
+this new exact master was not physically played. The physically attested
+previous artifact has a different SHA. No new release promotion.

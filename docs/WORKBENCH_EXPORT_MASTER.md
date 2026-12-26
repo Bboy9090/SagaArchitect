@@ -186,3 +186,31 @@ playback progression and completion in a visible window. It does not change
 system volume. The person physically present must attest separately that
 the moving picture and tone were actually visible/audible; the runtime receipt
 alone does not prove the physical panel or acoustic speaker output.
+
+### Per-source capture admission and repeat-run qualification
+
+Audio startup now requires a sustained 250 ms real-time render-clock window
+(within 75 ms of wall time), then repeats the health check after source seeks.
+The playback-oriented AudioContext latency preference is a browser hint, not
+a hardware clock guarantee. Mixer failures disclose measured audio/wall/decoded
+durations rather than silently accepting a stalled or truncated track.
+
+During edited recording, each predecoded video source must advance its own
+playback clock, have current decoded data, and cover its trimmed endpoint
+(within a bounded 200 ms tolerance). Capture does not repeatedly seek an
+already-stalling decoder; a 250 ms stalled/unavailable source, missing source,
+or unvisited video segment stops the entire export without a partial download.
+Briefly unready frames are not painted. Existing preview seeks and independent
+actual-file decoding remain separate. These checks cannot prove the visual or
+acoustic content of arbitrary input, or guarantee frame-accurate cuts or 23 FPS
+on all hosts. The negative E2E option WORKBENCH_EXPECT_SOURCE_BLOCKED=1
+explicitly simulates an unresolved play on the second real fixture while
+retaining native decoding/encoding; it must reject, never publish a blank cut.
+
+In the latest retained Linux Firefox repeat, 720p passed both raw FPS gates and
+the two real moving/tone repetitions. Native 1080p remained below target on
+some runs (including a full matrix, 22.48 Motion / 20.02 editing). No resolution,
+bitrate or independent raw FPS threshold was reduced. An attempted single-draw
+compositing optimization was rejected and reverted after two incomplete-source
+failures. The physical Windows and user-observed mobile playback of the previous
+exact H.264/AAC master is not a native editor or new-master qualification.

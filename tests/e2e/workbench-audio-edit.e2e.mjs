@@ -24,6 +24,8 @@ if (!browserType) throw new Error('Supported desktop test browsers: firefox, chr
 const fullHD = process.env.WORKBENCH_FULL_HD === '1';
 const forceMp4 = process.env.WORKBENCH_FORCE_MP4 === '1';
 const expectBlocked = process.env.WORKBENCH_EXPECT_AUDIO_BLOCKED === '1';
+const expectSourceBlocked = process.env.WORKBENCH_EXPECT_SOURCE_BLOCKED === '1';
+if (expectBlocked && expectSourceBlocked) throw new Error('Select only one negative test.');
 const minimum = Number(process.env.WORKBENCH_MIN_VIDEO_FPS ?? 23);
 if (!Number.isFinite(minimum) || minimum <= 0) throw new Error('Invalid raw FPS threshold.');
 const width = fullHD ? 1920 : 1280, height = fullHD ? 1080 : 720;
@@ -119,7 +121,7 @@ const context = await browser.newContext({ acceptDownloads: true, viewport: { wi
 const page = await context.newPage();
 const pageErrors = [];
 page.on('pageerror', e => pageErrors.push(String(e)));
-const receipt = { engine, browserVersion: browser.version(), resolution: [width, height], forceMp4, minRawFps: minimum, expectedTimelineSeconds: timelineSeconds };
+const receipt = { engine, browserVersion: browser.version(), resolution: [width, height], forceMp4, minRawFps: minimum, expectedTimelineSeconds: timelineSeconds, expectSourceBlocked };
 let output;
 try {
   const token = await encode({ token: { sub:'00000000-0000-4000-8000-000000000001', email:'synthetic@example.invalid', name:'Synthetic' }, secret });
@@ -130,7 +132,25 @@ try {
   await context.addInitScript(() => {
     const create = URL.createObjectURL.bind(URL);
     window.workbenchBlobTypes = new Map();
-    URL.createObjectURL = blob => { const url = create(blob); window.workbenchBlobTypes.set(url, blob.type); return url; };
+    window.workbenchSourceNames = new Map();
+    URL.createObjectURL = blob => {
+      const url = create(blob);
+      window.workbenchBlobTypes.set(url, blob.type);
+      if (blob instanceof File) window.workbenchSourceNames.set(url, blob.name);
+      return url;
+    };
+  });
+  if (expectSourceBlocked) await context.addInitScript(() => {
+    // Explicit fault injection: the second genuine source's play never starts.
+    // All media, preflight seeks and actual MediaRecorder remain native.
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function() {
+      if (window.workbenchSourceNames.get(this.src) === 'blue-700.webm') {
+        window.workbenchBlockedSourcePlay = true;
+        return new Promise(() => {});
+      }
+      return play.call(this);
+    };
   });
   if (forceMp4) await context.addInitScript(() => {
     // Change ONLY format capability negotiation; use native actual MediaRecorder output.
@@ -161,6 +181,16 @@ try {
     const exportButton = section.getByRole('button', { name:'Export video', exact:true });
     await exportButton.waitFor({ state:'visible' });
     record('unavailable real audio backend rejects export without a download', /Audio mixer/.test(message || '') &&
+      !/Exported/.test(message || '') && await section.getByRole('link', { name:'Download video', exact:true }).count() === 0 &&
+      await exportButton.isEnabled(), { message });
+  } else if (expectSourceBlocked) {
+    await page.waitForFunction(() => /No partial video was saved|Exported [\d.]+ MB|Audio mixer/.test(document.querySelector('[data-testid=video-status]')?.textContent || ''), null, { timeout: 20000 });
+    const message = await status.textContent();
+    const exportButton = section.getByRole('button', { name:'Export video', exact:true });
+    await exportButton.waitFor({ state:'visible' });
+    record('injected stalled second source rejects export rather than admitting a blank segment',
+      Boolean(await page.evaluate(() => window.workbenchBlockedSourcePlay)) &&
+      /blue-700\.webm: source/.test(message || '') && /No partial video was saved/.test(message || '') &&
       !/Exported/.test(message || '') && await section.getByRole('link', { name:'Download video', exact:true }).count() === 0 &&
       await exportButton.isEnabled(), { message });
   } else {

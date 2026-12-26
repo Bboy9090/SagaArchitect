@@ -19,6 +19,7 @@ import type { RenderedClip } from './MotionPanel';
 import { startRecording, seekDecodedFrame, type RecordingSession } from '@/lib/workbench/recording';
 import { createFramePacer } from '@/lib/workbench/frame-pacing';
 import { waitForRunningAudioMixer } from '@/lib/workbench/audio-mixer';
+import { createSourceCaptureGuard } from '@/lib/workbench/source-capture-guard';
 
 interface MediaClip extends SequenceClip { kind: 'video' | 'image'; url: string; owned: boolean; }
 
@@ -169,7 +170,9 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
 
   const ensureAudio = () => {
     if (!audioRef.current) {
-      const ctx = new AudioContext();
+      // This mixer supports long real-time media playback and capture, not
+      // interactive musical input. Prefer buffering headroom over low latency.
+      const ctx = new AudioContext({ latencyHint: 'playback' });
       audioRef.current = { ctx, dest: ctx.createMediaStreamDestination(), sources: new Map() };
     }
     const a = audioRef.current;
@@ -210,6 +213,18 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
     const start = performance.now();
     const pacer = createFramePacer(start, from, total, 30, captureCanvas ? 250 : 100);
     let lastPreview = -Infinity;
+    let sourceGuard: ReturnType<typeof createSourceCaptureGuard> | undefined;
+    const completedSources = new Set<string>();
+    const completeSource = () => {
+      if (!sourceGuard) return;
+      sourceGuard.assertComplete();
+      if (activeRef.current) completedSources.add(activeRef.current);
+      sourceGuard = undefined;
+    };
+    const failCapture = (error: unknown) => {
+      recordingRef.current?.cancel(error instanceof Error ? error.message : 'Source playback failed. No partial video was saved.');
+      stop();
+    };
     const paint = (t: number, now: number, done = false) => {
       // Keep decoded video draws synchronized with the compositor. Recording
       // happens on a separate full-resolution surface; the visible preview
@@ -225,21 +240,48 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
       if (!frame) { rafRef.current = requestAnimationFrame(step); return; }
       const t = frame.time;
       lastPaintRef.current = t;
-      if (frame.done) { pauseAll(); paint(Math.max(0, total - 0.001), now, true); setTime(total); stop(); onDone?.(); return; }
+      if (frame.done) {
+        if (captureCanvas) {
+          try {
+            completeSource();
+            if (clips.some(clip => clip.kind === 'video' && clipLength(clip) > 0 && !completedSources.has(clip.id)))
+              throw new Error('A video source was skipped during capture. No partial video was saved.');
+          } catch (err) { failCapture(err); return; }
+        }
+        pauseAll(); paint(Math.max(0, total - 0.001), now, true);
+        setTime(total); stop(); onDone?.(); return;
+      }
       const at = locate(clips, t);
+      let readyToPaint = true;
       if (at) {
         const clip = clips[at.index];
+        const m = mediaRef.current.get(clip.id);
+        if (captureCanvas && clip.kind === 'video' && !(m instanceof HTMLVideoElement)) {
+          failCapture(new Error(clip.name + ': source unavailable. No partial video was saved.')); return;
+        }
         if (activeRef.current !== clip.id) {
+          if (captureCanvas) {
+            try { completeSource(); } catch (err) { failCapture(err); return; }
+          }
           pauseAll();
           activeRef.current = clip.id;
-          const m = mediaRef.current.get(clip.id);
-          if (m instanceof HTMLVideoElement) { if (Math.abs(m.currentTime - at.sourceTime) > 0.04) m.currentTime = at.sourceTime; void m.play().catch(() => { if (recordingRef.current) recordingRef.current.cancel('Clip playback failed. No partial video was saved.'); else setStatus('Playback was blocked by the browser.'); }); }
-        } else {
-          const m = mediaRef.current.get(clip.id);
-          if (m instanceof HTMLVideoElement && Math.abs(m.currentTime - at.sourceTime) > 0.35) m.currentTime = at.sourceTime;
+          if (m instanceof HTMLVideoElement) {
+            if (captureCanvas) {
+              // All video in-points were decoded before recording. Do not
+              // repeatedly seek an already-stalling decoder during capture.
+              sourceGuard = createSourceCaptureGuard(clip.name, clip.inPoint, clip.outPoint, now);
+            } else if (Math.abs(m.currentTime - at.sourceTime) > 0.04) m.currentTime = at.sourceTime;
+            void m.play().catch(() => { if (recordingRef.current) recordingRef.current.cancel('Clip playback failed. No partial video was saved.'); else setStatus('Playback was blocked by the browser.'); });
+          }
+        } else if (!captureCanvas && m instanceof HTMLVideoElement && Math.abs(m.currentTime - at.sourceTime) > 0.35) {
+          m.currentTime = at.sourceTime;
+        }
+        if (captureCanvas && m instanceof HTMLVideoElement && sourceGuard) {
+          try { readyToPaint = sourceGuard.inspect(m, at.sourceTime, now); }
+          catch (err) { failCapture(err); return; }
         }
       }
-      paint(t, now);
+      if (readyToPaint) paint(t, now);
       if (frame.progress) setTime(t);
       rafRef.current = requestAnimationFrame(step);
     };
@@ -264,6 +306,9 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
         if (media instanceof HTMLVideoElement) await seekDecodedFrame(media, clip.inPoint, controller.signal);
         else if (!media?.complete || !media.naturalWidth) throw new Error(clip.name + ': source frame is unavailable.');
       })]);
+      // Decoding and seeking can contend with startup on some engines. Check
+      // sustained audio clock health again after all source seeks have completed.
+      if (a) await waitForRunningAudioMixer(a.ctx, controller.signal);
       if (controller.signal.aborted) throw new Error(String(controller.signal.reason));
       const captureCanvas = document.createElement('canvas');
       captureCanvas.width = W; captureCanvas.height = H;
@@ -286,11 +331,16 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
         if (recordingRef.current === session) { recordingRef.current = null; setRecording(false); }
       });
       const audioClockStart = a?.ctx.currentTime;
+      const wallClockStart = performance.now();
       play(0, () => {
         // Reject a mixer interrupted during export as well as a stalled start.
-        if (a && (a.ctx.state !== 'running' || audioClockStart === undefined || a.ctx.currentTime - audioClockStart < Math.max(0.02, total - 0.12))) {
-          session.cancel('Audio mixer stalled during recording. No partial video was saved.');
-          return;
+        if (a) {
+          const advance = audioClockStart === undefined ? NaN : a.ctx.currentTime - audioClockStart;
+          const wall = (performance.now() - wallClockStart) / 1000;
+          if (a.ctx.state !== 'running' || !Number.isFinite(advance) || advance < Math.max(0.02, total - 0.12)) {
+            session.cancel(`Audio mixer stalled during recording (audio clock ${advance.toFixed(3)} s; wall ${wall.toFixed(3)} s; timeline ${total.toFixed(3)} s; state ${a.ctx.state}). No partial video was saved.`);
+            return;
+          }
         }
         session.finish();
       }, captureCanvas);

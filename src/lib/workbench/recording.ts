@@ -80,7 +80,7 @@ export function assertAudioCoverage(decodedAudioSeconds: number, decodedVideoSec
   if (!Number.isFinite(decodedAudioSeconds) || !Number.isFinite(decodedVideoSeconds) ||
     !Number.isFinite(maxSkewSeconds) || maxSkewSeconds < 0 || decodedAudioSeconds <= 0 || decodedVideoSeconds <= 0 ||
     Math.abs(decodedAudioSeconds - decodedVideoSeconds) > maxSkewSeconds) {
-    throw new Error('Recorded audio duration does not match the video. No partial audio export was saved.');
+    throw new Error(`Recorded audio duration does not match the video (decoded audio ${decodedAudioSeconds.toFixed(3)} s; video ${decodedVideoSeconds.toFixed(3)} s). No partial audio export was saved.`);
   }
 }
 
