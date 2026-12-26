@@ -214,3 +214,22 @@ bitrate or independent raw FPS threshold was reduced. An attempted single-draw
 compositing optimization was rejected and reverted after two incomplete-source
 failures. The physical Windows and user-observed mobile playback of the previous
 exact H.264/AAC master is not a native editor or new-master qualification.
+
+### Optimized-build capture qualification
+
+Recorder chunk delivery is requested every one second instead of 250 ms to
+reduce frequent flush work while the encoder is busy. This is a MediaRecorder
+delivery request, not a frame-rate setting; browsers may vary event timing.
+Final data, container, decoded audio duration, per-source coverage, seek and
+cancellation checks remain unchanged. Native resolution and bitrate remain
+unchanged. The reduced-resolution preview experiment was reverted because it
+did not consistently meet the target.
+
+On the locally compiled app (APP_ENV=test, no staging migrations, private
+48 kHz audio sink), three 1080p two-source/two-tone Firefox recordings passed
+23/23 each at 25.58, 23.62 and 23.60 independently decoded raw FPS. Full 1080p
+and 720p matrices each passed 51/51, including 23 FPS raw Motion/edit gates,
+seek and cancellation. Actual Chromium MP4 negotiation passed 23/23 at
+26.62 FPS. Neither the optimized build nor these synthetic local runs prove
+production providers, arbitrary input formats, or native Safari/mobile editor
+capability. Do not represent the tested minimum as a guarantee on all hosts.

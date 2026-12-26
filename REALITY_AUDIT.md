@@ -655,3 +655,62 @@ start/end timing within 50 ms. SHA-256
 Independent FFmpeg pixel and spectral samples of the actual master passed;
 this new exact master was not physically played. The physically attested
 previous artifact has a different SHA. No new release promotion.
+
+## 2026-12-26 — optimized-build Firefox recording qualification
+
+Baseline local `7130b032dd5a889e3d9d35b6948153a73e46f204`, exact remote
+`22682eacd120abeaadbf3eaf10a44c3bc523d767`, existing draft PR #194, unchanged
+main `4502837b72b827fca403cb8b90dba329ff8c7c54`. AGENTS, ZIES, brand and
+identity checked; separate INTEGRITY_POLICY.md absent. No new exact push
+authorization received. No merge, deployment, publication or spend.
+
+The optimized Next.js build passed on baseline and both candidates with
+APP_ENV=test, loopback synthetic authentication, no real DB/provider and
+staging migration explicitly skipped. Baseline full Firefox 1080 passed
+51/51 (27.35 Motion, 24.37 edit raw FPS), but both true two-tone edits were
+rejected: decoded audio 3.713 s vs 4.027 s video; separate red-source trim
+endpoint not covered. A 640x360 preview-only experiment (capture unchanged)
+passed 720 full 55/55 and one actual 1080 audio edit (24.59), failed another
+source trim, and 1080 full 54/55 (22.47 edited FPS below 23). Reverted that
+experiment, retained diff and receipts. No lowered target/bitrate/resolution.
+
+Final candidate requests one-second MediaRecorder chunk delivery instead of
+250 ms, without modifying capture clocks, source/audio admission, or native
+encoding settings. On the optimized compiled app and private 48 kHz Pulse
+virtual sink (not hardware sound):
+
+| Run | Actual decoded raw FPS | Checks |
+|---|---:|---|
+| Firefox full 1080 | Motion 23.64, edit 28.56 | 51/51 |
+| Firefox full 720 | Motion 26.28, edit 24.40 | 51/51 |
+| Firefox actual AV 1080 first | 25.58 | 23/23 |
+| Firefox actual AV 1080 repeat | 23.62 | 23/23 |
+| Firefox actual AV 1080 third | 23.60 | 23/23 |
+| Chromium forced actual MP4 1080 | 26.62 | 23/23 |
+| Firefox injected source stall | n/a | 5/5 negative |
+| Firefox real absent audio backend | n/a | 5/5 negative |
+
+Full seek, rapid scrub, cancellation preservation, actual container byte/MIME,
+independent decoded colors, motion, actual two-source tones/transition and
+nonmonotonic seeks passed. The observed correlation does not establish the
+precise Firefox starvation root cause and does not certify every host/format.
+Static 54/54 foundation, 20/20 creator/media, typecheck, lint, ZIES and source
+identity passed; optimized local build passed. No production provider/DB
+qualification. Actual 103-frame/4.026s raw AV was mastered to 96 frames
+24 CFR 1920x1080 H.264/AAC, -16.00 LUFS, -14.63 dBTP, independent actual
+pixel/tone checks and decoded timing within 50 ms. SHA-256
+`260e81d14e6a639e6282ee9d0987939fe99a9e861570e46872fa5ae486ca0863`;
+not physically played.
+
+Separate baseline 7130b03 source-derived master SHA
+`97dc18d02ed0dc9a7cf9b54a0edc54c5668736b07b3ce4e3d916375a566d643e`
+(444638 bytes) verified on both physical Windows computers. Installed Edge
+159 headless/muted native-host playback: 2s seek, 95 presentation callbacks,
+0 reported drops, p95 50.2/50.1 ms, real 4s terminal state on
+DESKTOP-KS051V0 and BJ-90. Native WinRT script blocked by Windows execution
+policy (not changed/bypassed); Edge test used distinct existing browser route.
+Temporary browser test profiles could not be removed due EPERM; retained.
+No visible/speaker observation of this exact hash yet; mobile user
+observation pending for new hash, Mac offline, Safari/QuickTime and native
+mobile editor remain unqualified. Release HOLD despite demonstrated 23 FPS
+on all retained-candidate test runs.

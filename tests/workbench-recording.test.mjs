@@ -70,7 +70,7 @@ test('recorder cancellation and unexpected stop never resolve a partial download
     state = 'inactive';
     mimeType = 'video/webm';
     constructor() { Recorder.instances.push(this); }
-    start() { this.state = 'recording'; }
+    start(timeslice) { this.timeslice = timeslice; this.state = 'recording'; }
     stop() { this.state = 'inactive'; this.onstop?.(); }
   }
   try {
@@ -84,6 +84,7 @@ test('recorder cancellation and unexpected stop never resolve a partial download
       assert.deepEqual(captureArgs, reason === 'cancel' ? [] : [30], 'explicit capture mode controls sampling');
       const rejected = assert.rejects(session.result, /interrupted|recorder failed/i);
       const recorder = Recorder.instances.at(-1);
+      assert.equal(recorder.timeslice, 1000, 'one-second recorder chunk request retains native capture');
       recorder.ondataavailable({ data: new Blob([webmHeader], { type: 'video/webm' }) });
       if (reason === 'cancel') session.cancel();
       if (reason === 'unexpected-stop') recorder.stop();

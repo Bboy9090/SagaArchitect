@@ -260,7 +260,10 @@ export function startRecording(canvas: HTMLCanvasElement, audioTracks: MediaStre
   };
   document.addEventListener('visibilitychange', visibility);
   stream.getTracks().forEach(track => track.addEventListener('ended', trackEnded));
-  try { rec.start(250); startedAt = performance.now(); }
+  // Request periodic delivery rather than frequent chunk flushing while the
+  // native encoder is busy. The final dataavailable/stop and admission checks
+  // still govern the complete output; this does not set an encoded frame rate.
+  try { rec.start(1000); startedAt = performance.now(); }
   catch (err) { cleanup(); throw err; }
   return {
     result,
