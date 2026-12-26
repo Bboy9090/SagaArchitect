@@ -163,3 +163,75 @@ while its offline master is precisely spaced at 24 fps. This concurrent
 headless run is not a device performance benchmark. Full-HD WebM browser
 capture, native Safari/QuickTime/mobile playback and deployment remain
 unqualified; no claim of release readiness.
+
+### Workbench pacing, audio and Windows device-host qualification — 2026-12-25
+
+**Local review branch:** `fix/workbench-recording-container-20261225`.
+The explicitly authorized prior commit was
+`9a6ca43257d22a6050d7335c2dd3b487642eb3b7`. It remains unchanged. Its
+incremental Git bundle was transferred byte-for-byte to DESKTOP-KS051V0,
+SHA-256 `32666306fc671cb6b8d01a42d3717d1d89dacbd1f576c88a14a970481dcd5529`,
+and fetched there as the exact Git object. The direct workspace push failed
+with "could not read Username"; the Windows Git Credential Manager
+noninteractive push failed (exit 128, terminal prompts disabled). A remote ref
+lookup returned no matching ref. No substitute commit, draft PR, merge,
+deployment or spending occurred. The next-wave development remains local
+on that lineage, not implicitly authorized for a newer remote SHA.
+
+**REAL — AUTOMATED TESTED:** Shared wall-clock 30-slot/s presentation
+scheduler in Motion and Video. It skips expired slots on stalls, throttles
+React progress to ~10 Hz, retains final timeline time, and removes Motion's
+second state-effect draw while playing. These are canvas scheduling limits,
+not fixed encoded frame rates. MediaRecorder still records real time.
+
+**REAL — AUTOMATED TESTED:** Opt-in local two-pass audio mastering
+(`--master-audio`) targets −16 LUFS, processes with −2 dBTP headroom,
+verifies decoded AAC within ±1 LU and no higher than −1.5 dBTP, and rejects
+decoded audio start/end drift above 50 ms. No audible audio is invented for
+silent/gated/no-audio input. An initial timing check using container audio
+start_time rejected browser Opus preroll; decoded audio timestamps replaced
+that inaccurate proxy, retaining the timing tolerance.
+
+- Release foundation 40/40; creator 17/17; real FFmpeg master 3/3.
+  Frame scheduler tests cover 60/120/144 Hz callback streams, stalls,
+  invalid intervals, endpoint and no catch-up. Synthetic tone verified
+  separately by FFmpeg EBU R128 meter. Source hashes and no-clobber protected.
+- Browser E2E 36/36 Chromium 158 full-HD forced native MP4, 36/36 Firefox
+  153 native 720p WebM. Observed Motion canvas draws: 310 at 29.89/s
+  (Chromium), 185 at 17.74/s (Firefox). Actual encoded Motion files:
+  300 decoded frames / 10.298867 s (MP4), 164 / 10.355 s (WebM).
+  Edited recordings: 86 / 3.499 s (MP4), 60 / 3.515 s (WebM).
+  Draw rates are not encoded FPS; Firefox still has a performance limitation
+  and WebM has an unknown-sized element warning while successfully decoding.
+  Initial local dev runner attempts failed (unavailable Chromium binary,
+  separate process localhost, stale Turbopack reload); successful runs used
+  the existing Chromium executable and fresh local Next webpack dev server.
+- All four new genuine Workbench downloads underwent the local master path:
+  Motion MP4 247 frames, Motion WebM 248, edit MP4 and WebM 84 each, verified
+  24 CFR / 1080p. Motion has no source audio; the edit tracks are below
+  measurement gate, preserved with no new sound. Therefore the loudness
+  target is verified on the distinct audible synthetic fixture only.
+- Synthetic locally generated 640×360/30 test source with visible changing
+  frame numbers and a quiet reference tone produced the exact 1920×1080
+  H.264/AAC 72-frame, 3.000 s 24 CFR master:
+  SHA256 `5fbc7e126e01f0c84d15ee25aa60dc36008c006822ba87cf9f7cf32bee3454cc`.
+  −33.85 LUFS source, −16.01 LUFS decoded final, −11.60 dBTP.
+  The final script reproduced the identical bytes after timing verification
+  was tightened.
+- The exact SHA was checked on both authorized Windows machines; their
+  installed Edge 159 headless browsers performed real timed playback and
+  midpoint seek, and decoded actual pixels. The synthetic fixture was
+  played muted without opening or modifying the user's browser profile.
+
+| Host | OS build / adapter | Wall time | Observed frame callbacks | Reported drops | p95 / max callback interval |
+|---|---|---:|---:|---:|---|
+| DESKTOP-KS051V0 | 26300 / Intel UHD | 3062.2 ms | 71 | 0 | 50.1 / 66.7 ms |
+| bj-90 | 26200 / Microsoft Basic Display Adapter | 3062.8 ms | 71 | 0 | 50.1 / 66.6 ms |
+
+The playback test succeeded on both hosts (exit 0). bj-90 retained the
+isolated temporary browser profile due to a Windows permission/lock issue;
+no user profile was used. Browser counter deltas are not a proof of all
+72 decoded frame presentations; 71 compositor callbacks were observed.
+This is real device-host playback of a format qualification fixture, not
+physical display, GPU hardware-acceleration, speaker, mobile, Safari,
+QuickTime, long-form source-derived film or release certification.

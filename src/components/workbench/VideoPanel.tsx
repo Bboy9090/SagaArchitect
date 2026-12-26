@@ -17,6 +17,7 @@ import { FONT_DISPLAY } from '@/lib/workbench/fonts';
 import fixWebmDuration from 'fix-webm-duration';
 import type { RenderedClip } from './MotionPanel';
 import { startRecording, type RecordingSession } from '@/lib/workbench/recording';
+import { createFramePacer } from '@/lib/workbench/frame-pacing';
 
 interface MediaClip extends SequenceClip { kind: 'video' | 'image'; url: string; owned: boolean; }
 
@@ -25,6 +26,7 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
   const mediaRef = useRef(new Map<string, HTMLVideoElement | HTMLImageElement>());
   const audioRef = useRef<{ ctx: AudioContext; dest: MediaStreamAudioDestinationNode; sources: Map<string, MediaElementAudioSourceNode> } | null>(null);
   const rafRef = useRef<number | null>(null);
+  const lastPaintRef = useRef(0);
   const recordingRef = useRef<RecordingSession | null>(null);
   const activeRef = useRef<string | null>(null);
   const lastIncoming = useRef<string | null>(null);
@@ -162,14 +164,18 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
   };
 
   const play = (from: number, onDone?: () => void) => {
-    if (!clips.length) return;
+    if (!clips.length || total <= from) return;
     stop();
     ensureAudio();
     setPlaying(true);
-    const start = performance.now() - from * 1000;
+    const start = performance.now();
+    const pacer = createFramePacer(start, from, total);
     const step = (now: number) => {
-      const t = (now - start) / 1000;
-      if (t >= total) { pauseAll(); drawFrame(Math.max(0, total - 0.001)); setTime(total); stop(); onDone?.(); return; }
+      const frame = pacer.tick(now);
+      if (!frame) { rafRef.current = requestAnimationFrame(step); return; }
+      const t = frame.time;
+      lastPaintRef.current = t;
+      if (frame.done) { pauseAll(); drawFrame(Math.max(0, total - 0.001)); setTime(total); stop(); onDone?.(); return; }
       const at = locate(clips, t);
       if (at) {
         const clip = clips[at.index];
@@ -184,10 +190,10 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
         }
       }
       drawFrame(t);
-      setTime(t);
+      if (frame.progress) setTime(t);
       rafRef.current = requestAnimationFrame(step);
     };
-    rafRef.current = requestAnimationFrame(step);
+    step(start);
   };
 
   const exportVideo = () => {
@@ -266,7 +272,7 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <label className={btn + ' cursor-pointer'}>Add clips / images…<input type="file" accept="video/*,image/*" multiple disabled={busy} className="hidden" onChange={e => { void onFiles(e.target.files); e.target.value = ''; }} /></label>
-          <button className={btn} disabled={!clips.length || recording} onClick={() => (playing ? stop() : play(time >= total ? 0 : time))}>{playing ? 'Pause' : 'Play'}</button>
+          <button className={btn} disabled={!clips.length || recording} onClick={() => { if (playing) { setTime(lastPaintRef.current); stop(); } else play(time >= total ? 0 : time); }}>{playing ? 'Pause' : 'Play'}</button>
           <button className={btn} disabled={!clips.length || busy} onClick={splitAtPlayhead}>Split at playhead</button>
           <button className="rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-black text-white disabled:opacity-40" disabled={!clips.length || busy} onClick={exportVideo}>{recording ? 'Recording…' : 'Export video'}</button>
           {recording && <button className={btn} onClick={() => recordingRef.current?.cancel('Recording cancelled. No partial video was saved.')}>Cancel export</button>}

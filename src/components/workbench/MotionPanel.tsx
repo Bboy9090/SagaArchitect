@@ -6,6 +6,7 @@ import { readingHold } from '@/lib/workbench/ai';
 import fixWebmDuration from 'fix-webm-duration';
 import type { MotionSource } from './model';
 import { startRecording, type RecordingSession } from '@/lib/workbench/recording';
+import { createFramePacer } from '@/lib/workbench/frame-pacing';
 
 const OUT_W = 1280, OUT_H = 720;
 
@@ -15,6 +16,7 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const rafRef = useRef<number | null>(null);
+  const lastPaintRef = useRef(0);
   const recordingRef = useRef<RecordingSession | null>(null);
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -81,7 +83,7 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
     }
   }, [keys, source, dims]);
 
-  useEffect(() => { if (ready) drawAt(time); }, [ready, time, drawAt]);
+  useEffect(() => { if (ready && !playing) drawAt(time); }, [ready, time, drawAt, playing]);
 
   const stop = useCallback(() => {
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
@@ -95,16 +97,21 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
 
   const play = (onDone?: () => void) => {
     stop();
+    if (duration <= 0) return;
     setPlaying(true);
     const start = performance.now();
+    const pacer = createFramePacer(start, 0, duration);
     const step = (now: number) => {
-      const t = (now - start) / 1000;
-      if (t >= duration) { drawAt(duration); setTime(duration); stop(); onDone?.(); return; }
-      drawAt(t);
-      setTime(t);
+      const frame = pacer.tick(now);
+      if (frame) {
+        drawAt(frame.time);
+        lastPaintRef.current = frame.time;
+        if (frame.progress) setTime(frame.time);
+        if (frame.done) { stop(); onDone?.(); return; }
+      }
       rafRef.current = requestAnimationFrame(step);
     };
-    rafRef.current = requestAnimationFrame(step);
+    step(start);
   };
 
   const exportVideo = () => {
@@ -144,7 +151,7 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
         </div>
         <input aria-label="Scrub motion timeline" type="range" min={0} max={duration || 1} step={0.01} value={time} disabled={!ready || playing || recording} onChange={e => setTime(Number(e.target.value))} className="w-full" />
         <div className="flex flex-wrap items-center gap-1.5">
-          <button className={btn} disabled={!ready || recording} onClick={() => (playing ? stop() : play())}>{playing ? 'Pause' : 'Play'}</button>
+          <button className={btn} disabled={!ready || recording} onClick={() => { if (playing) { setTime(lastPaintRef.current); stop(); } else play(); }}>{playing ? 'Pause' : 'Play'}</button>
           <button className="rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-black text-white disabled:opacity-40" disabled={!ready || recording || playing} onClick={exportVideo}>{recording ? 'Recording…' : 'Export video'}</button>
           {recording && <button className={btn} onClick={() => recordingRef.current?.cancel('Recording cancelled. No partial video was saved.')}>Cancel export</button>}
           {output && (

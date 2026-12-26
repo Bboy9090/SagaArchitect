@@ -28,8 +28,27 @@ stays silent; no audio/assets are invented. Non-landscape sources are fit inside
 the frame with black letterboxing rather than cropped. A lower-resolution source
 is upscaled, without recovering missing detail. Frame-rate normalization may
 drop or repeat existing frames; this does not create new animation or restore
-future frames that the real-time recorder missed. No loudness normalization is
-performed.
+future frames that the real-time recorder missed. Loudness normalization is **opt-in**. To master a recording with audible
+source audio, run:
+
+```bash
+node scripts/normalize-workbench-export.mjs workbench-edit.mp4 workbench-edit-master.mp4 --master-audio
+```
+
+This performs two-pass EBU R128 loudness normalization (target −16 LUFS,
+processing true peak −2 dBTP, LRA target 11 LU), then independently measures
+the decoded AAC output. Publication requires integrated loudness within
+±1 LU of the target and true peak no higher than −1.5 dBTP. Decoded audio start/end drift over 50 ms is rejected; stream metadata
+alone can conceal codec preroll. Under-gate
+audio is not amplified; the receipt reports the absence of a measurable
+integrated loudness. An input with no audio stream stays without one.
+Neither mode generates sound, equalizes dialogue, or repairs missing audio.
+
+Motion and Video now cap the wall-clock canvas presentation schedule at
+30 paint slots per second, omit missed slots rather than burst catch-up,
+and update progress at roughly 10 Hz. Motion no longer redraws in an effect
+on each playback progress update. These are scheduling changes, **not**
+a guaranteed encoded FPS. The local 24 CFR verification remains separate.
 
 The script independently probes the encoded media and decodes all video frame
 timestamps before publishing to the requested local path. It requires exact
@@ -44,7 +63,7 @@ hardlinks fail safely instead of overwriting.
 ## Qualification
 
 ```bash
-node --test tests/workbench-recording.test.mjs
+node --test tests/workbench-recording.test.mjs tests/workbench-frame-pacing.test.mjs
 node --test tests/workbench-master.test.mjs
 ```
 
@@ -57,3 +76,19 @@ browser harness also accepts `WORKBENCH_FULL_HD=1` and
 H.264/AAC is a compatibility-oriented master format, not certification for
 a specific OS/player. Safari, QuickTime, physical mobile and other native player
 tests remain separate. Browser capture is still variable-frame-rate.
+
+
+To qualify the exact exported master on an existing Windows or other device
+host, use Node.js ≥22 and an installed Chromium-family browser:
+
+```powershell
+node tests/e2e/workbench-device-playback.mjs "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" master.mp4
+```
+
+The standalone harness hashes the input, launches an isolated headless browser,
+seeks and samples actual decoded pixels, then measures frame presentation
+callbacks, dropped frames and real wall-clock playback. No packages are
+installed and no user browser profile is reused. A pass qualifies only the
+tested file, browser and host; muted headless testing cannot prove physical
+display smoothness, hardware decoding or speaker output. The cadence threshold
+is p95 ≤80 ms and ≤5% reported dropped frames (with a two-frame floor).

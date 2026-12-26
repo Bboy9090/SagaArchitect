@@ -59,3 +59,36 @@ test('silent MP4 stays silent; malformed input and nonconforming video fail clos
     await assert.rejects(normalizeWorkbenchExport(input, input), /refusing to overwrite/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('explicit two-pass mastering verifies decoded AAC loudness/peak, preserves source, and never invents audio', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'workbench-master-audio-'));
+  try {
+    const input = join(dir, 'tone.mp4'), output = join(dir, 'tone-master.mp4'), silent = join(dir, 'silence.mp4'), silentOut = join(dir, 'silence-master.mp4'), absent = join(dir, 'absent.mp4'), absentOut = join(dir, 'absent-master.mp4');
+    ffmpeg(['-f', 'lavfi', '-i', 'color=c=navy:s=320x180:r=24:d=3', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=3', '-c:v', 'libx264', '-c:a', 'aac', '-af', 'volume=0.25', input]);
+    const before = sha(input);
+    const r = await normalizeWorkbenchExport(input, output, { masterAudio: true });
+    assert.equal(r.audioMaster.status, 'verified');
+    assert.equal(r.frames, 72);
+    assert.ok(Math.abs(r.durationSeconds - 3) <= 0.05, 'audio mastering must not extend the delivery');
+    assert.equal(sha(input), before);
+    assert.ok(r.audioMaster.source.integratedLUFS < -25);
+    assert.ok(Math.abs(r.audioMaster.output.integratedLUFS + 16) <= 1);
+    assert.ok(r.audioMaster.output.truePeakDBTP <= -1.5);
+    // Independent EBU meter (not the loudnorm filter used by the mastering path).
+    const meter = spawnSync('ffmpeg', ['-hide_banner','-i',output,'-map','0:a:0','-af','ebur128=peak=true','-f','null','-'], { encoding:'utf8' });
+    assert.equal(meter.status, 0);
+    const summary = meter.stderr.split('Summary:').at(-1);
+    assert.ok(Math.abs(Number(summary.match(/I:\s*(-?[\d.]+) LUFS/)[1]) + 16) <= 1);
+    assert.ok(Number(summary.match(/Peak:\s*(-?[\d.]+) dBFS/)[1]) <= -1.5);
+    ffmpeg(['-f','lavfi','-i','color=c=black:s=320x180:r=24:d=1','-f','lavfi','-i','anullsrc=r=48000:cl=mono','-shortest','-c:v','libx264','-c:a','aac',silent]);
+    const s = await normalizeWorkbenchExport(silent, silentOut, { masterAudio:true });
+    assert.equal(s.audioMaster.status, 'below-measurement-gate');
+    assert.equal(s.audioMaster.output.integratedLUFS, null);
+    const a = await normalizeWorkbenchExport(input, absent);
+    assert.equal(a.audioMaster.status, 'not-requested');
+    ffmpeg(['-f','lavfi','-i','color=c=green:s=320x180:r=24:d=1','-an','-c:v','libx264',join(dir,'no-audio.mp4')]);
+    const n = await normalizeWorkbenchExport(join(dir,'no-audio.mp4'), absentOut, { masterAudio:true });
+    assert.equal(n.audioMaster.status, 'no-source-audio');
+    assert.equal(n.audioCodec, null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

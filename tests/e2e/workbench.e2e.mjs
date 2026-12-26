@@ -44,6 +44,16 @@ await ctx.addInitScript(() => {
   window.workbenchBlobTypes = new Map();
   URL.createObjectURL = blob => { const url = create(blob); window.workbenchBlobTypes.set(url, blob.type); return url; };
 });
+// Observe real canvas draws without replacing drawing or recording.
+await ctx.addInitScript(() => {
+  const draw = CanvasRenderingContext2D.prototype.drawImage;
+  window.workbenchPaintTimes = {};
+  CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+    const key = this.canvas.dataset?.testid;
+    if (key && window.workbenchPaintTimes[key]) window.workbenchPaintTimes[key].push(performance.now());
+    return draw.apply(this, args);
+  };
+});
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
@@ -203,8 +213,12 @@ if (fullHD) await page.selectOption('#mo-aspect', '16:9-hd');
 ok('motion canvas matches selected native resolution', await page.locator('[data-testid=motion-canvas]').getAttribute('width') === String(width) && await page.locator('[data-testid=motion-canvas]').getAttribute('height') === String(height));
 await page.locator('#mo-hold').fill('0.5');
 await page.locator('#mo-move').fill('0.3');
+await page.evaluate(() => { window.workbenchPaintTimes['motion-canvas'] = []; });
 await page.click('button:has-text("Export video") >> nth=0');
 await waitStatus(/Rendered [\d.]+ MB video\/(webm|mp4)/, 'motion-status', 60000);
+const paintTimes = await page.evaluate(() => window.workbenchPaintTimes['motion-canvas']);
+const paintHz = (paintTimes.length - 1) * 1000 / (paintTimes.at(-1) - paintTimes[0]);
+ok('motion actual canvas paints respect presentation budget', paintTimes.length > 10 && paintHz >= 15 && paintHz <= 35, `${paintTimes.length} draws; ${paintHz.toFixed(2)} draws/s (not encoded FPS)`);
 const motionStatus = await page.textContent('[data-testid=motion-status]');
 const motionSeconds = Number(motionStatus.match(/ · ([\d.]+) s timeline/)[1]);
 const [mdl] = await Promise.all([page.waitForEvent('download'), page.click('section:has([data-testid=motion-canvas]) a:has-text("Download video")')]);
