@@ -15,17 +15,19 @@ import {
 import { newId } from './model';
 import { FONT_DISPLAY } from '@/lib/workbench/fonts';
 import fixWebmDuration from 'fix-webm-duration';
-import { pickRecorderMime, type RenderedClip } from './MotionPanel';
+import type { RenderedClip } from './MotionPanel';
+import { startRecording, type RecordingSession } from '@/lib/workbench/recording';
 
 const W = 1280, H = 720;
 
 interface MediaClip extends SequenceClip { kind: 'video' | 'image'; url: string; owned: boolean; }
 
-export function VideoPanel({ incoming }: { incoming: RenderedClip | null }) {
+export function VideoPanel({ incoming, active = true }: { active?: boolean; incoming: RenderedClip | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mediaRef = useRef(new Map<string, HTMLVideoElement | HTMLImageElement>());
   const audioRef = useRef<{ ctx: AudioContext; dest: MediaStreamAudioDestinationNode; sources: Map<string, MediaElementAudioSourceNode> } | null>(null);
   const rafRef = useRef<number | null>(null);
+  const recordingRef = useRef<RecordingSession | null>(null);
   const activeRef = useRef<string | null>(null);
   const lastIncoming = useRef<string | null>(null);
   const [clips, setClips] = useState<MediaClip[]>([]);
@@ -35,7 +37,7 @@ export function VideoPanel({ incoming }: { incoming: RenderedClip | null }) {
   const [playing, setPlaying] = useState(false);
   const [recording, setRecording] = useState(false);
   const [status, setStatus] = useState('Add video clips or images, trim them, add titles, then export.');
-  const [output, setOutput] = useState<{ url: string; size: number } | null>(null);
+  const [output, setOutput] = useState<{ url: string; size: number; filename: string } | null>(null);
   const total = sequenceDuration(clips);
 
   const registerMedia = useCallback((c: MediaClip): Promise<number> => new Promise((resolve, reject) => {
@@ -74,7 +76,7 @@ export function VideoPanel({ incoming }: { incoming: RenderedClip | null }) {
   useEffect(() => {
     if (!incoming || lastIncoming.current === incoming.url) return;
     lastIncoming.current = incoming.url;
-    void addClip({ id: newId('clip'), name: incoming.name, kind: 'video', url: incoming.url, owned: false, duration: incoming.duration, inPoint: 0, outPoint: incoming.duration });
+    void addClip({ id: newId('clip'), name: incoming.name, kind: 'video', url: URL.createObjectURL(incoming.blob), owned: true, duration: incoming.duration, inPoint: 0, outPoint: incoming.duration });
   }, [incoming, addClip]);
 
   const onFiles = async (files: FileList | null) => {
@@ -137,7 +139,8 @@ export function VideoPanel({ incoming }: { incoming: RenderedClip | null }) {
     setPlaying(false);
   }, []);
 
-  useEffect(() => stop, [stop]);
+  useEffect(() => () => { recordingRef.current?.cancel(); recordingRef.current = null; stop(); }, [stop]);
+  useEffect(() => { if (!active) recordingRef.current?.cancel('Recording interrupted because the Workbench tab changed.'); }, [active]);
 
   const ensureAudio = () => {
     if (!audioRef.current) {
@@ -173,7 +176,7 @@ export function VideoPanel({ incoming }: { incoming: RenderedClip | null }) {
           pauseAll();
           activeRef.current = clip.id;
           const m = mediaRef.current.get(clip.id);
-          if (m instanceof HTMLVideoElement) { m.currentTime = at.sourceTime; void m.play().catch(() => setStatus('Playback was blocked by the browser.')); }
+          if (m instanceof HTMLVideoElement) { m.currentTime = at.sourceTime; void m.play().catch(() => { if (recordingRef.current) recordingRef.current.cancel('Clip playback failed. No partial video was saved.'); else setStatus('Playback was blocked by the browser.'); }); }
         } else {
           const m = mediaRef.current.get(clip.id);
           if (m instanceof HTMLVideoElement && Math.abs(m.currentTime - at.sourceTime) > 0.35) m.currentTime = at.sourceTime;
@@ -188,29 +191,29 @@ export function VideoPanel({ incoming }: { incoming: RenderedClip | null }) {
 
   const exportVideo = () => {
     const c = canvasRef.current;
-    const mime = pickRecorderMime();
-    if (!c || !mime || typeof c.captureStream !== 'function') { setStatus('This browser cannot record video (MediaRecorder unavailable).'); return; }
-    const a = ensureAudio();
-    const stream = new MediaStream([...c.captureStream(30).getVideoTracks(), ...a.dest.stream.getAudioTracks()]);
-    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
-    const chunks: Blob[] = [];
-    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-    const startedAt = performance.now();
-    rec.onstop = async () => {
-      stream.getVideoTracks().forEach(t => t.stop());
-      setRecording(false);
-      const raw = new Blob(chunks, { type: mime.split(';')[0] });
-      if (!raw.size) { setStatus('Recording produced no data.'); return; }
-      // MediaRecorder WebM has no duration header; write it so players can show length and seek.
-      const blob = raw.type === 'video/webm' ? await fixWebmDuration(raw, Math.round(performance.now() - startedAt), { logger: false }) : raw;
-      if (output) URL.revokeObjectURL(output.url);
-      setOutput({ url: URL.createObjectURL(blob), size: blob.size });
-      setStatus(`Exported ${(blob.size / 1024 / 1024).toFixed(2)} MB ${mime.split(';')[0]} · ${total.toFixed(1)} s · ${W}×${H}. Rendered in real time with clip audio.`);
-    };
-    setRecording(true);
-    setStatus('Recording in real time — keep this tab visible…');
-    rec.start(250);
-    play(0, () => setTimeout(() => rec.state !== 'inactive' && rec.stop(), 200));
+    if (!c || recordingRef.current || !clips.length) return;
+    try {
+      const a = ensureAudio();
+      drawFrame(0);
+      const session = startRecording(c, a.dest.stream.getAudioTracks(), 8_000_000, 'workbench-edit', (blob, ms) => fixWebmDuration(blob, ms, { logger: false }));
+      recordingRef.current = session;
+      setRecording(true);
+      setStatus('Recording in real time — keep this tab visible…');
+      void session.result.then(({ blob, mime, filename, duration: encodedDuration }) => {
+        if (recordingRef.current !== session) return;
+        if (output) URL.revokeObjectURL(output.url);
+        setOutput({ url: URL.createObjectURL(blob), size: blob.size, filename });
+        setStatus(`Exported ${(blob.size / 1024 / 1024).toFixed(2)} MB ${mime} · ${total.toFixed(1)} s timeline · ${encodedDuration.toFixed(2)} s encoded · ${W}×${H}. Rendered in real time with clip audio.`);
+      }).catch(err => {
+        if (recordingRef.current === session) { stop(); setStatus(err.message); }
+      }).finally(() => {
+        if (recordingRef.current === session) { recordingRef.current = null; setRecording(false); }
+      });
+      play(0, session.finish);
+    } catch (err) {
+      recordingRef.current?.cancel();
+      setStatus(err instanceof Error ? err.message : 'Could not start recording.');
+    }
   };
 
   const update = (id: string, f: (c: MediaClip) => MediaClip) => setClips(list => list.map(c => (c.id === id ? f(c) : c)));
@@ -254,18 +257,19 @@ export function VideoPanel({ incoming }: { incoming: RenderedClip | null }) {
             const len = clipLength(c);
             const left = offsets[i];
             return (
-              <button key={c.id} title={`${c.name} · ${len.toFixed(1)} s`} onClick={() => { setSelected(c.id); setTime(left); }} style={{ width: `${total ? (len / total) * 100 : 0}%` }} className={`truncate border-r border-black/50 px-1 text-left text-[10px] font-bold ${c.id === selected ? 'bg-blue-500/50 text-white' : c.kind === 'image' ? 'bg-amber-500/25 text-amber-100' : 'bg-violet-500/25 text-violet-100'}`}>
+              <button key={c.id} title={`${c.name} · ${len.toFixed(1)} s`} disabled={busy} onClick={() => { setSelected(c.id); setTime(left); }} style={{ width: `${total ? (len / total) * 100 : 0}%` }} className={`truncate border-r border-black/50 px-1 text-left text-[10px] font-bold ${c.id === selected ? 'bg-blue-500/50 text-white' : c.kind === 'image' ? 'bg-amber-500/25 text-amber-100' : 'bg-violet-500/25 text-violet-100'}`}>
                 {c.name}
               </button>
             );
           })}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <label className={btn + ' cursor-pointer'}>Add clips / images…<input type="file" accept="video/*,image/*" multiple className="hidden" onChange={e => { void onFiles(e.target.files); e.target.value = ''; }} /></label>
+          <label className={btn + ' cursor-pointer'}>Add clips / images…<input type="file" accept="video/*,image/*" multiple disabled={busy} className="hidden" onChange={e => { void onFiles(e.target.files); e.target.value = ''; }} /></label>
           <button className={btn} disabled={!clips.length || recording} onClick={() => (playing ? stop() : play(time >= total ? 0 : time))}>{playing ? 'Pause' : 'Play'}</button>
           <button className={btn} disabled={!clips.length || busy} onClick={splitAtPlayhead}>Split at playhead</button>
           <button className="rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-black text-white disabled:opacity-40" disabled={!clips.length || busy} onClick={exportVideo}>{recording ? 'Recording…' : 'Export video'}</button>
-          {output && <a className={btn} href={output.url} download="workbench-edit.webm">Download video</a>}
+          {recording && <button className={btn} onClick={() => recordingRef.current?.cancel('Recording cancelled. No partial video was saved.')}>Cancel export</button>}
+          {output && <a className={btn} href={output.url} download={output.filename}>Download video</a>}
           <span className="text-xs text-slate-400">{Math.min(time, total).toFixed(1)} / {total.toFixed(1)} s</span>
         </div>
         <p role="status" aria-live="polite" data-testid="video-status" className="text-xs text-slate-400">{status}</p>
@@ -297,13 +301,13 @@ export function VideoPanel({ incoming }: { incoming: RenderedClip | null }) {
           <div className="space-y-2">
             {titles.map(o => (
               <div key={o.id} className="space-y-1 rounded-lg border border-white/10 p-2 text-xs">
-                <input aria-label="Title text" value={o.text} onChange={e => setTitles(ts => ts.map(x => (x.id === o.id ? { ...x, text: e.target.value } : x)))} className="w-full rounded bg-white/5 p-1 text-white" />
+                <input aria-label="Title text" disabled={busy} value={o.text} onChange={e => setTitles(ts => ts.map(x => (x.id === o.id ? { ...x, text: e.target.value } : x)))} className="w-full rounded bg-white/5 p-1 text-white" />
                 <div className="grid grid-cols-3 gap-1">
-                  <input aria-label="Title start" type="number" step={0.1} min={0} value={o.start} onChange={e => setTitles(ts => ts.map(x => (x.id === o.id ? { ...x, start: Math.max(0, Number(e.target.value) || 0) } : x)))} className="rounded bg-white/5 p-1 text-white" />
-                  <input aria-label="Title end" type="number" step={0.1} min={0} value={o.end} onChange={e => setTitles(ts => ts.map(x => (x.id === o.id ? { ...x, end: Math.max(x.start + 0.1, Number(e.target.value) || 0) } : x)))} className="rounded bg-white/5 p-1 text-white" />
-                  <select aria-label="Title position" value={o.position} onChange={e => setTitles(ts => ts.map(x => (x.id === o.id ? { ...x, position: e.target.value as TitleOverlay['position'] } : x)))} className="rounded bg-white/5 p-1 text-white"><option value="top">Top</option><option value="center">Center</option><option value="bottom">Bottom</option></select>
+                  <input aria-label="Title start" disabled={busy} type="number" step={0.1} min={0} value={o.start} onChange={e => setTitles(ts => ts.map(x => (x.id === o.id ? { ...x, start: Math.max(0, Number(e.target.value) || 0) } : x)))} className="rounded bg-white/5 p-1 text-white" />
+                  <input aria-label="Title end" disabled={busy} type="number" step={0.1} min={0} value={o.end} onChange={e => setTitles(ts => ts.map(x => (x.id === o.id ? { ...x, end: Math.max(x.start + 0.1, Number(e.target.value) || 0) } : x)))} className="rounded bg-white/5 p-1 text-white" />
+                  <select aria-label="Title position" disabled={busy} value={o.position} onChange={e => setTitles(ts => ts.map(x => (x.id === o.id ? { ...x, position: e.target.value as TitleOverlay['position'] } : x)))} className="rounded bg-white/5 p-1 text-white"><option value="top">Top</option><option value="center">Center</option><option value="bottom">Bottom</option></select>
                 </div>
-                <button className={btn} onClick={() => setTitles(ts => ts.filter(x => x.id !== o.id))}>Remove</button>
+                <button className={btn} disabled={busy} onClick={() => setTitles(ts => ts.filter(x => x.id !== o.id))}>Remove</button>
               </div>
             ))}
           </div>

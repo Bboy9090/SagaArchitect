@@ -7,26 +7,41 @@ import { createRequire } from 'node:module';
 import { encode } from 'next-auth/jwt';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 // Playwright may be installed globally (NODE_PATH); ESM imports ignore NODE_PATH, require does not.
-const { chromium } = createRequire(import.meta.url)('playwright');
+const { chromium, firefox, webkit } = createRequire(import.meta.url)('playwright');
 
 const BASE = process.argv[2] || 'http://127.0.0.1:3200';
 const OUT = process.argv[3] || fs.mkdtempSync('/tmp/wb-e2e-');
 const SECRET = process.env.NEXTAUTH_SECRET;
 if (!SECRET) throw new Error('NEXTAUTH_SECRET (the dev server test secret) is required');
 const PID = 'wb-synthetic-1';
-const results = [];
-const ok = (name, cond, extra = '') => { results.push(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); if (!cond) process.exitCode = 1; };
+const ok = (name, cond, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); if (!cond) process.exitCode = 1; };
 
 const project = { id: PID, name: 'Synthetic Saga', concept: '', genre: 'fantasy', tone: '', era: '', tech_level: '', magic_system: '', world_overview: '', creation_myth: '', themes: [], current_conflict: '', prophecy_hooks: [], created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' };
 
-const browser = await chromium.launch();
+const engine = process.env.WORKBENCH_BROWSER || 'chromium';
+const browserType = { chromium, firefox, webkit }[engine];
+if (!browserType) throw new Error('Unsupported WORKBENCH_BROWSER');
+const browser = await browserType.launch(process.env.WORKBENCH_BROWSER_PATH ? { executablePath: process.env.WORKBENCH_BROWSER_PATH } : {});
 const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1600, height: 1000 } });
 const token = await encode({ token: { sub: '00000000-0000-4000-8000-000000000001', email: 'synthetic@example.invalid', name: 'Synthetic' }, secret: SECRET });
 const host = new URL(BASE).hostname;
 await ctx.addCookies([{ name: 'next-auth.session-token', value: token, domain: host, path: '/', httpOnly: true, sameSite: 'Lax' }]);
 await ctx.addInitScript(([key, p]) => { if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify([p])); }, ['phoenix_projects', project]);
+// Force negotiation into MP4 without mocking the encoder or encoded bytes.
+const forceMp4 = process.env.WORKBENCH_FORCE_MP4 === '1';
+if (forceMp4) await ctx.addInitScript(() => {
+  const native = MediaRecorder.isTypeSupported.bind(MediaRecorder);
+  MediaRecorder.isTypeSupported = mime => !mime.startsWith('video/webm') && native(mime);
+});
+// Observe the app-created Blob type without replacing recording or encoding.
+await ctx.addInitScript(() => {
+  const create = URL.createObjectURL.bind(URL);
+  window.workbenchBlobTypes = new Map();
+  URL.createObjectURL = blob => { const url = create(blob); window.workbenchBlobTypes.set(url, blob.type); return url; };
+});
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
@@ -147,6 +162,37 @@ await fileInput('Open project…').setInputFiles(evilJson);
 await waitStatus(/Image layers must be embedded images/);
 ok('project with remote image URL rejected', true);
 
+// Use the browser's actual encoded output, not the negotiated MIME as proof.
+async function checkDownload(download, stem, section, timelineSeconds, withAudio = false) {
+  const filename = download.suggestedFilename();
+  const ext = path.extname(filename);
+  const mime = ext === '.mp4' ? 'video/mp4' : 'video/webm';
+  ok(stem + ' uses the correct filename', filename === stem + ext && ['.webm', '.mp4'].includes(ext) && (!forceMp4 || ext === '.mp4'), filename);
+  const dest = path.join(OUT, filename);
+  await download.saveAs(dest);
+  const buf = fs.readFileSync(dest);
+  const header = ext === '.mp4' ? buf.subarray(4, 8).toString() === 'ftyp' : buf.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+  ok(stem + ' bytes match filename', header && buf.length > 1000, `${buf.length} bytes`);
+  const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', dest], { encoding: 'utf8' }));
+  const format = probe.format.format_name;
+  const video = probe.streams.find(s => s.codec_type === 'video');
+  ok(stem + ' independently probes container and streams', (ext === '.mp4' ? format.includes('mp4') : format.includes('webm')) && video?.width === 1280 && video?.height === 720 && (!withAudio || probe.streams.some(s => s.codec_type === 'audio')), format);
+  ok(stem + ' encoded duration agrees with timeline', Math.abs(Number(probe.format.duration) - timelineSeconds) < 1, probe.format.duration);
+  const media = await page.locator(`section:has([data-testid=${section}-canvas]) a:has-text("Download video")`).evaluate(async a => {
+    const mime = window.workbenchBlobTypes.get(a.href);
+    const v = document.createElement('video'); v.preload = 'auto'; v.muted = true;
+    const read = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Media metadata/seek timed out')), 10000);
+      v.onerror = () => { clearTimeout(timer); reject(new Error('Media playback failed')); };
+      v.onloadedmetadata = () => { v.currentTime = v.duration / 2; };
+      v.onseeked = () => { clearTimeout(timer); resolve({ mime, duration: v.duration, time: v.currentTime, width: v.videoWidth }); };
+    });
+    v.src = a.href;
+    try { return await read; } finally { v.removeAttribute('src'); v.load(); }
+  });
+  ok(stem + ' Blob MIME and seek agree', media.mime === mime && Number.isFinite(media.duration) && Math.abs(media.time - media.duration / 2) < 0.1 && media.width === 1280, JSON.stringify(media));
+}
+
 // Send to Motion: render a short motion comic.
 await page.click('button:has-text("Send to Motion")');
 await waitStatus(/Loaded page 400×300 with 4 panels/, 'motion-status');
@@ -154,12 +200,11 @@ ok('page + panels handed to Motion', true);
 await page.locator('#mo-hold').fill('0.5');
 await page.locator('#mo-move').fill('0.3');
 await page.click('button:has-text("Export video") >> nth=0');
-await waitStatus(/Rendered [\d.]+ MB video\/webm/, 'motion-status', 60000);
+await waitStatus(/Rendered [\d.]+ MB video\/(webm|mp4)/, 'motion-status', 60000);
 const motionStatus = await page.textContent('[data-testid=motion-status]');
-const [mdl] = await Promise.all([page.waitForEvent('download'), page.click('a:has-text("Download video")')]);
-const mPath = path.join(OUT, 'motion.webm'); await mdl.saveAs(mPath);
-const mBuf = fs.readFileSync(mPath);
-ok('motion comic exports a real WebM', mBuf.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && mBuf.length > 5000, `${mBuf.length} bytes · ${motionStatus}`);
+const motionSeconds = Number(motionStatus.match(/ · ([\d.]+) s timeline/)[1]);
+const [mdl] = await Promise.all([page.waitForEvent('download'), page.click('section:has([data-testid=motion-canvas]) a:has-text("Download video")')]);
+await checkDownload(mdl, 'motion-comic', 'motion', motionSeconds);
 
 // Send to Video, add a still, trim, title, export.
 await page.click('button:has-text("Send to Video")');
@@ -172,11 +217,16 @@ await page.fill('[aria-label="Title text"]', 'THE END');
 await page.fill('[aria-label="Out point for Motion comic"]', '2');
 ok('trim updates timeline length', (await page.textContent('section:has([data-testid=video-canvas])')).includes('/ 3.5 s'));
 await page.click('section:has([data-testid=video-canvas]) button:has-text("Export video")');
-await waitStatus(/Exported [\d.]+ MB video\/webm · 3\.5 s/, 'video-status', 60000);
-const [vdl] = await Promise.all([page.waitForEvent('download'), page.click('a:has-text("Download video") >> nth=1')]);
-const vPath = path.join(OUT, 'edit.webm'); await vdl.saveAs(vPath);
-const vBuf = fs.readFileSync(vPath);
-ok('video edit exports a real WebM', vBuf.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && vBuf.length > 5000, `${vBuf.length} bytes`);
+await waitStatus(/Exported [\d.]+ MB video\/(webm|mp4) · 3\.5 s/, 'video-status', 60000);
+const [vdl] = await Promise.all([page.waitForEvent('download'), page.click('section:has([data-testid=video-canvas]) a:has-text("Download video")')]);
+await checkDownload(vdl, 'workbench-edit', 'video', 3.5, true);
+const videoSection = page.locator('section:has([data-testid=video-canvas])');
+const previousUrl = await videoSection.locator('a:has-text("Download video")').getAttribute('href');
+await videoSection.getByRole('button', { name: 'Export video', exact: true }).click();
+await waitStatus(/Recording in real time/, 'video-status');
+await videoSection.getByRole('button', { name: 'Cancel export', exact: true }).click();
+await waitStatus(/Recording cancelled/, 'video-status');
+ok('cancelled export preserves previous valid download', await videoSection.locator('a:has-text("Download video")').getAttribute('href') === previousUrl && await videoSection.getByRole('button', { name: 'Export video', exact: true }).isEnabled());
 
 // Cards (last: replaces the canvas).
 await page.getByRole('tab', { name: 'Picture · Comic · Cards', exact: true }).click();
@@ -186,6 +236,5 @@ ok('trading card template sets 750×1050 canvas', await page.isVisible('text=Can
 await page.screenshot({ path: path.join(OUT, 'workbench-card.png') });
 
 ok('no uncaught page errors', errors.length === 0, errors.join(' | '));
-console.log(`browser: chromium ${browser.version()}`);
-results.forEach(r => console.log(r));
+console.log(`browser: ${engine} ${browser.version()} · forced MP4: ${forceMp4}`);
 await browser.close();

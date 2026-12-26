@@ -56,3 +56,54 @@
 - Card templates start with layout guide text ("CHARACTER NAME") when not filled from canon; it is editable starter text, not data.
 
 **Gate:** `python3 scripts/zies_gate.py` rule 2b scans the Workbench for placeholder AI output, unshipped fonts and font-dependent SVG text. Verified to FAIL (9 violations) on pre-audit commit `104f03a` and PASS after.
+
+### Workbench recording format correction — 2026-12-25
+
+Baseline: `4502837b72b827fca403cb8b90dba329ff8c7c54` (merged PR #191).
+Both Workbench video downloads previously forced a `.webm` extension even for MP4
+recordings. The shared `src/lib/workbench/recording.ts` now checks EBML DocType or
+ISO BMFF File Type headers and real recorder/chunk MIME metadata, derives the
+download name from the confirmed container, repairs duration only for WebM,
+checks finite decoded duration before publication, and cancels interrupted exports
+without replacing the prior download. Motion-to-Video imports create an independent
+Blob URL so re-exporting Motion does not invalidate an imported clip.
+
+Classification: **REAL — AUTOMATED TESTED (Linux Chromium only)**.
+No production deployment or device qualification; this does not change any
+approved artwork, canon, storage namespace or public product identity.
+
+Validation on the candidate source (Node 24.24.0, Chromium 158.0.8127.0,
+ffmpeg/ffprobe 7.1.6, local synthetic Workbench project):
+- `npm run typecheck`, `npm run lint`, `python3 -B scripts/zies_gate.py` and
+  `python3 -B scripts/verify_product_identity.py`: PASS (source identity only).
+- `npm run test:release-foundation`: 36/36, including five new recording cases
+  covering both filename stems, fallback negotiation, invalid/mismatched
+  containers, missing MIME, and synthetic cancellation/error/track cleanup.
+- `node --test tests/creator-workbench.test.mjs`: 17/17.
+- `tests/e2e/workbench.e2e.mjs`: 33/33 default WebM and 33/33 forced MP4.
+  MP4 negotiation override suppresses WebM support only; native MediaRecorder
+  actually encodes the bytes. Both paths assert download name, Blob MIME,
+  signature, independent ffprobe stream/container/duration, browser midpoint
+  seeking, audio stream on edited video, and cancellation preserving prior output.
+  The local runner used `WORKBENCH_BROWSER_PATH` and
+  `WORKBENCH_FORCE_MP4=1` for the second run. No provider requests were made.
+- Independent `ffmpeg -ss 1 -i <download> -map 0:v:0 -frames:v 1 -f framemd5 -`
+  decoded a frame from all four browser downloads.
+
+Synthetic exported artifact receipts (1280×720; hashes refer to the local
+test downloads, not a shipped application):
+
+| File | Codecs | Encoded duration | SHA-256 |
+|---|---|---:|---|
+| motion-comic.webm | VP9 | 10.365 s | 1f36f117f19625cb0e8ee30b51d700c643004514ccc87bbf4cb9b55380100355 |
+| workbench-edit.webm | VP9 + Opus | 3.503 s | bc676bb9b84f02768f31bf07aa4cbef884525ee781a20f6a47a7ffe6147f4a71 |
+| motion-comic.mp4 | VP9 | 10.292033 s | a36604771c8cb4f8cfd46678cf2566fccc62820b299d9e5545fc393de014b117 |
+| workbench-edit.mp4 | VP9 + Opus | 3.494100 s | bae970557337b91f1ef8b6c399df388f66886a7199ae24f9c74e254e39da9db1 |
+
+Remaining limitations: WebM still lacks a full seek index and ffmpeg warns about
+unknown-sized EBML elements despite decoding and seeking successfully in this
+test. MP4 is a container, not a codec guarantee; the tested Chromium MP4 used
+VP9/Opus, not H.264/AAC. Safari, Firefox, QuickTime, VLC and mobile compatibility
+are unverified. Recorder capture requests 30 fps in real time; it does not
+guarantee constant frame rate. 1920×1080 at 24 fps CFR is not implemented or
+qualified by this correction. Existing timeline and aspect options are preserved.

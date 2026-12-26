@@ -107,10 +107,10 @@ export default function CreatorWorkbenchPage({ params }: { params: Promise<{ id:
           <PictureEditor projectId={id} canon={canon} canonNote={canonNote} canonError={canonError} onSendToMotion={src => { setMotionSource(src); setTab('motion'); }} />
         </div>
         <div hidden={tab !== 'motion'}>
-          <MotionPanel source={motionSource} onSendToVideo={clip => { setVideoIncoming(clip); setTab('video'); }} />
+          <MotionPanel active={tab === 'motion'} source={motionSource} onSendToVideo={clip => { setVideoIncoming(clip); setTab('video'); }} />
         </div>
         <div hidden={tab !== 'video'}>
-          <VideoPanel incoming={videoIncoming} />
+          <VideoPanel active={tab === 'video'} incoming={videoIncoming} />
         </div>
       </div>
     </Navigation>

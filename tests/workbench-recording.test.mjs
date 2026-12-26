@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkedRecording, detectRecordingMime, pickRecorderMime } from '../src/lib/workbench/recording.ts';
+
+// Header fixtures only; real encoded/playable files are exercised in e2e.
+const webmHeader = Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0x87, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]);
+const mp4Header = Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0, 105, 115, 111, 50, 109, 112, 52, 49]);
+test('both stems derive extension and MIME from matching actual container bytes', async () => {
+  for (const stem of ['motion-comic', 'workbench-edit']) {
+    for (const [bytes, mime, ext] of [[webmHeader, 'video/webm', 'webm'], [mp4Header, 'video/mp4', 'mp4']]) {
+      const output = await checkedRecording([new Blob([bytes], { type: mime + ';codecs=test' })], mime, stem);
+      assert.equal(output.filename, stem + '.' + ext);
+      assert.equal(output.blob.type, mime);
+      assert.deepEqual(new Uint8Array(await output.blob.arrayBuffer()), bytes);
+    }
+  }
+});
+test('MP4 fallback and unavailable recorder are negotiated rather than assumed', () => {
+  const previous = globalThis.MediaRecorder;
+  try {
+    globalThis.MediaRecorder = { isTypeSupported: value => value === 'video/mp4' };
+    assert.equal(pickRecorderMime(false), 'video/mp4');
+    assert.equal(pickRecorderMime(true), 'video/mp4');
+    globalThis.MediaRecorder = { isTypeSupported: () => false };
+    assert.equal(pickRecorderMime(), null);
+  } finally {
+    if (previous === undefined) delete globalThis.MediaRecorder;
+    else globalThis.MediaRecorder = previous;
+  }
+});
+test('empty, corrupt, mismatched, non-WebM EBML and non-MP4 ISO media are refused', async () => {
+  await assert.rejects(checkedRecording([], 'video/mp4', 'motion'), /no data/);
+  await assert.rejects(checkedRecording([new Blob(['garbage'])], 'video/mp4', 'motion'), /invalid video container/);
+  await assert.rejects(checkedRecording([new Blob([mp4Header])], 'video/webm', 'motion'), /does not match/);
+  await assert.rejects(checkedRecording([new Blob([webmHeader], { type: 'video/mp4' })], 'video/webm', 'motion'), /does not match/);
+  const matroska = Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0x8b, 0x42, 0x82, 0x88, ...Buffer.from('matroska')]);
+  assert.equal(await detectRecordingMime(new Blob([matroska])), null);
+  const avif = Uint8Array.from(mp4Header); avif.set(Buffer.from('avif'), 8); avif.set(Buffer.from('avifmif1'), 16);
+  assert.equal(await detectRecordingMime(new Blob([avif])), null);
+  assert.equal(await detectRecordingMime(new Blob([mp4Header.subarray(0, 16)])), null);
+  assert.equal(await detectRecordingMime(new Blob([webmHeader.subarray(0, 8)])), null);
+});
+test('missing metadata can safely use detected type, and chunk boundaries are irrelevant', async () => {
+  const output = await checkedRecording([new Blob([mp4Header.subarray(0, 7)]), new Blob([mp4Header.subarray(7)])], '', 'edit');
+  assert.equal(output.filename, 'edit.mp4');
+  assert.equal(output.blob.type, 'video/mp4');
+});
+
+test('recorder cancellation and unexpected stop never resolve a partial download (synthetic recorder)', async () => {
+  const { startRecording } = await import('../src/lib/workbench/recording.ts');
+  const previous = Object.fromEntries(['MediaRecorder', 'MediaStream', 'document'].map(key => [key, globalThis[key]]));
+  class Track extends EventTarget { stopped = false; stop() { this.stopped = true; } }
+  class Stream { constructor(tracks) { this.tracks = tracks; } getTracks() { return this.tracks; } }
+  class Recorder {
+    static instances = [];
+    static isTypeSupported() { return true; }
+    state = 'inactive';
+    mimeType = 'video/webm';
+    constructor() { Recorder.instances.push(this); }
+    start() { this.state = 'recording'; }
+    stop() { this.state = 'inactive'; this.onstop?.(); }
+  }
+  try {
+    globalThis.document = Object.assign(new EventTarget(), { hidden: false });
+    globalThis.MediaStream = Stream;
+    globalThis.MediaRecorder = Recorder;
+    for (const reason of ['cancel', 'unexpected-stop', 'visibility', 'encoder-error']) {
+      const video = new Track(), audio = new Track();
+      const session = startRecording({ captureStream: () => ({ getVideoTracks: () => [video] }) }, [audio], 100, 'edit', async blob => blob);
+      const rejected = assert.rejects(session.result, /interrupted|recorder failed/i);
+      const recorder = Recorder.instances.at(-1);
+      recorder.ondataavailable({ data: new Blob([webmHeader], { type: 'video/webm' }) });
+      if (reason === 'cancel') session.cancel();
+      if (reason === 'unexpected-stop') recorder.stop();
+      if (reason === 'visibility') {
+        globalThis.document.hidden = true;
+        globalThis.document.dispatchEvent(new Event('visibilitychange'));
+        globalThis.document.hidden = false;
+      }
+      if (reason === 'encoder-error') recorder.onerror();
+      await rejected;
+      assert.equal(video.stopped, true, reason + ': canvas track cleaned');
+      assert.equal(audio.stopped, false, reason + ': mixer track preserved');
+    }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key]; else globalThis[key] = value;
+    }
+  }
+});
