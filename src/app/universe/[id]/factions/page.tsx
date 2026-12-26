@@ -21,15 +21,22 @@ interface FactionsPageProps {
 export default function FactionsPage({ params }: FactionsPageProps) {
   const { id } = use(params);
   // Local projects: this browser. Cloud projects: the cloud database.
-  const { items: factions, loading, loadError, actionError, add, remove, addGenerated, generationContext } = useCanonSection(id, 'factions');
+  const { items: factions, loading, loadError, actionError, add, update, remove, addGenerated, generationContext } = useCanonSection(id, 'factions');
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<Faction | null>(null);
 
   const handleDelete = (factionId: string) => { void remove(factionId); };
 
   const handleSave = async (data: Omit<Faction, 'id'>) => {
     if (await add({ ...data, id: crypto.randomUUID() })) setShowForm(false);
+  };
+
+  // Edit in place: form output is merged over the original so fields the form does not show are kept.
+  const handleEditSave = async (data: Omit<Faction, 'id'>) => {
+    if (!editing) return;
+    if (await update({ ...editing, ...data, id: editing.id })) setEditing(null);
   };
 
   const handleGenerate = async () => {
@@ -80,7 +87,7 @@ export default function FactionsPage({ params }: FactionsPageProps) {
           </div>
         )}
       />
-      {actionError && <LoadErrorBanner message={actionError} />}
+      {actionError && <LoadErrorBanner message={actionError} note="Nothing was changed." />}
       <GenerationErrorBanner message={genError} onDismiss={() => setGenError('')} />
 
       <div className="px-6 py-6">
@@ -97,7 +104,7 @@ export default function FactionsPage({ params }: FactionsPageProps) {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {factions.map(faction => (
-              <FactionCard key={faction.id} faction={faction} onDelete={handleDelete} />
+              <FactionCard key={faction.id} faction={faction} onDelete={handleDelete} onEdit={setEditing} />
             ))}
           </div>
         )}
@@ -109,6 +116,18 @@ export default function FactionsPage({ params }: FactionsPageProps) {
           onSave={handleSave}
           onCancel={() => setShowForm(false)}
         />
+      </Modal>
+
+      <Modal open={editing !== null} onClose={() => setEditing(null)} title="Edit Faction" size="lg">
+        {editing && (
+          <FactionForm
+            key={editing.id}
+            universeId={id}
+            initial={editing}
+            onSave={handleEditSave}
+            onCancel={() => setEditing(null)}
+          />
+        )}
       </Modal>
     </Navigation>
   );

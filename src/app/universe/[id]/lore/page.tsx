@@ -200,12 +200,14 @@ function detectConflicts(
 export default function LorePage({ params }: LorePageProps) {
   const { id } = use(params);
   // Local projects: this browser. Cloud projects: the cloud database.
-  const { items: rules, canon, loading, loadError, actionError, add, remove } = useCanonSection(id, 'lore');
+  const { items: rules, canon, loading, loadError, actionError, add, update, remove } = useCanonSection(id, 'lore');
   const conflicts = useMemo(
     () => (canon ? detectConflicts(rules, canon.characters, canon.factions, canon.timeline) : []),
     [rules, canon],
   );
   const [showForm, setShowForm] = useState(false);
+  // The rule being edited in place (null: the form adds a new rule).
+  const [editing, setEditing] = useState<LoreRule | null>(null);
   const [activeTab, setActiveTab] = useState<'rules' | 'conflicts'>('rules');
 
   const [form, setForm] = useState({
@@ -214,20 +216,31 @@ export default function LorePage({ params }: LorePageProps) {
 
   const handleDelete = (ruleId: string) => { void remove(ruleId); };
 
+  const emptyForm = { title: '', category: 'World Rules', description: '', applies_to: '', canon_status: 'canon' as CanonStatus };
+
+  const openAdd = () => { setEditing(null); setForm(emptyForm); setShowForm(true); };
+  const openEdit = (rule: LoreRule) => {
+    setEditing(rule);
+    setForm({ title: rule.title, category: rule.category, description: rule.description, applies_to: rule.applies_to.join(', '), canon_status: rule.canon_status });
+    setShowForm(true);
+  };
+  const closeForm = () => { setShowForm(false); setEditing(null); };
+
   const handleSave = async () => {
     if (!form.title.trim()) return;
-    const rule: LoreRule = {
-      id: crypto.randomUUID(),
-      universe_id: id,
+    const fields = {
       title: form.title,
       category: form.category,
       description: form.description,
       applies_to: form.applies_to.split(',').map(s => s.trim()).filter(Boolean),
       canon_status: form.canon_status,
     };
-    if (!(await add(rule))) return;
-    setShowForm(false);
-    setForm({ title: '', category: 'World Rules', description: '', applies_to: '', canon_status: 'canon' });
+    const saved = editing
+      ? await update({ ...editing, ...fields })
+      : await add({ id: crypto.randomUUID(), universe_id: id, ...fields });
+    if (!saved) return;
+    closeForm();
+    setForm(emptyForm);
   };
 
   if (loading) return (
@@ -253,12 +266,12 @@ export default function LorePage({ params }: LorePageProps) {
         title="Lore Memory"
         subtitle="Canon rules, consistency checks, and contradiction detection"
         actions={(
-          <Button variant="gold" size="sm" onClick={() => setShowForm(true)}>
+          <Button variant="gold" size="sm" onClick={openAdd}>
             + Add Lore Rule
           </Button>
         )}
       />
-      {actionError && <LoadErrorBanner message={actionError} />}
+      {actionError && <LoadErrorBanner message={actionError} note="Nothing was changed." />}
 
       <div className="px-6 py-6">
         {/* Stats */}
@@ -303,10 +316,10 @@ export default function LorePage({ params }: LorePageProps) {
               <div className="text-4xl mb-3">📜</div>
               <h3 className="text-lg font-bold text-white mb-2">No Lore Rules Yet</h3>
               <p className="text-gray-500 mb-4 text-sm">Define the laws of your universe. What is always true? What can never happen?</p>
-              <Button variant="gold" onClick={() => setShowForm(true)}>+ Add First Rule</Button>
+              <Button variant="gold" onClick={openAdd}>+ Add First Rule</Button>
             </div>
           ) : (
-            <LoreMemoryPanel rules={rules} onDelete={handleDelete} />
+            <LoreMemoryPanel rules={rules} onDelete={handleDelete} onEdit={openEdit} />
           )
         )}
 
@@ -327,7 +340,7 @@ export default function LorePage({ params }: LorePageProps) {
         )}
       </div>
 
-      <Modal open={showForm} onClose={() => setShowForm(false)} title="Add Lore Rule" size="lg">
+      <Modal open={showForm} onClose={closeForm} title={editing ? 'Edit Lore Rule' : 'Add Lore Rule'} size="lg">
         <div className="space-y-4">
           <div>
             <label className={labelClass}>Rule Title *</label>
@@ -355,7 +368,7 @@ export default function LorePage({ params }: LorePageProps) {
           </div>
           <div className="flex gap-2 pt-2">
             <Button variant="gold" onClick={handleSave} disabled={!form.title.trim()}>Save Rule</Button>
-            <Button variant="ghost" onClick={() => setShowForm(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={closeForm}>Cancel</Button>
           </div>
         </div>
       </Modal>

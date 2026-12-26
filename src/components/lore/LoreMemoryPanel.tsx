@@ -8,9 +8,10 @@ import { Card } from '@/components/ui/Card';
 interface LoreMemoryPanelProps {
   rules: LoreRule[];
   onDelete?: (id: string) => void;
+  onEdit?: (rule: LoreRule) => void;
 }
 
-export function LoreMemoryPanel({ rules, onDelete }: LoreMemoryPanelProps) {
+export function LoreMemoryPanel({ rules, onDelete, onEdit }: LoreMemoryPanelProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const categories = Array.from(new Set(rules.map(r => r.category)));
@@ -44,6 +45,15 @@ export function LoreMemoryPanel({ rules, onDelete }: LoreMemoryPanelProps) {
                     )}
                   </div>
                   <div className="flex items-center gap-1 ml-2">
+                    {onEdit && (
+                      <button
+                        onClick={() => onEdit(rule)}
+                        aria-label={`Edit lore rule ${rule.title}`}
+                        className="text-gray-600 hover:text-[#c9a84c] transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100 p-1"
+                      >
+                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536M4 20h4l10.5-10.5a2.5 2.5 0 00-3.536-3.536L4 16.464V20z" /></svg>
+                      </button>
+                    )}
                     {onDelete && (
                       <button
                         onClick={() => onDelete(rule.id)}

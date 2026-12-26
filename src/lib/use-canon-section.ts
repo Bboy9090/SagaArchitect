@@ -86,6 +86,24 @@ export function useCanonSection<K extends CanonSection>(projectId: string, secti
     }
   }, [cloud, projectId, section, store]);
 
+  /**
+   * Replace an existing entry (same id). Callers merge form output over the original so fields
+   * the form does not show are kept. Returns false (and sets actionError) when it was not saved.
+   */
+  const update = useCallback(async (entry: T): Promise<boolean> => {
+    setActionError('');
+    const entryId = (entry as { id: string }).id;
+    try {
+      const stored = cloud ? ((await dbSaveCanonEntry(projectId, section, entry)) as T) : entry;
+      if (!cloud) store.saveOne(entry);
+      setItems(prev => prev.map(e => ((e as { id: string }).id === entryId ? stored : e)));
+      return true;
+    } catch (err) {
+      setActionError(message(err, `Could not save the ${section} entry`));
+      return false;
+    }
+  }, [cloud, projectId, section, store]);
+
   const remove = useCallback(async (entryId: string) => {
     setActionError('');
     try {
@@ -123,5 +141,5 @@ export function useCanonSection<K extends CanonSection>(projectId: string, secti
     return { universe: getUniverseById(projectId), ...localProjectCanon(projectId) };
   }, [cloud, projectId]);
 
-  return { items, canon, loading, cloud, loadError, actionError, setActionError, add, remove, addGenerated, generationContext };
+  return { items, canon, loading, cloud, loadError, actionError, setActionError, add, update, remove, addGenerated, generationContext };
 }

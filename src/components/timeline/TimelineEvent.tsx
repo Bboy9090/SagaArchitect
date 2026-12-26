@@ -7,9 +7,10 @@ interface TimelineEventProps {
   event: TimelineEvent;
   index: number;
   onDelete?: (id: string) => void;
+  onEdit?: (event: TimelineEvent) => void;
 }
 
-export function TimelineEventItem({ event, index, onDelete }: TimelineEventProps) {
+export function TimelineEventItem({ event, index, onDelete, onEdit }: TimelineEventProps) {
   const canonColors: Record<string, string> = {
     canon: 'border-[#c9a84c] bg-[#c9a84c]',
     draft: 'border-[#3b82f6] bg-[#3b82f6]',
@@ -35,6 +36,15 @@ export function TimelineEventItem({ event, index, onDelete }: TimelineEventProps
             </div>
             <div className="flex items-center gap-2">
               <CanonBadge status={event.canon_status} />
+              {onEdit && (
+                <button
+                  onClick={() => onEdit(event)}
+                  aria-label={`Edit timeline event ${event.title}`}
+                  className="text-gray-600 hover:text-[#c9a84c] transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100 p-1"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536M4 20h4l10.5-10.5a2.5 2.5 0 00-3.536-3.536L4 16.464V20z" /></svg>
+                </button>
+              )}
               {onDelete && (
                 <button
                   onClick={() => onDelete(event.id)}
