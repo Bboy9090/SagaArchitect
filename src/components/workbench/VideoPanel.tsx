@@ -21,6 +21,38 @@ import { createFramePacer } from '@/lib/workbench/frame-pacing';
 
 interface MediaClip extends SequenceClip { kind: 'video' | 'image'; url: string; owned: boolean; }
 
+// Metadata alone is not a decoded frame; starting the recorder too early can
+// capture black video beneath a correctly rendered title.
+function primeVideoFrame(media: HTMLVideoElement, target: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const events = ['loadeddata', 'canplay', 'seeked', 'timeupdate'];
+    const settle = (error?: Error) => {
+      clearTimeout(timer);
+      for (const event of events) media.removeEventListener(event, check);
+      media.removeEventListener('error', fail);
+      signal.removeEventListener('abort', abort);
+      if (error) reject(error); else resolve();
+    };
+    const check = () => {
+      if (!media.seeking && media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+          Math.abs(media.currentTime - target) <= 0.04) settle();
+    };
+    const fail = () => settle(new Error('Clip frame could not be decoded. No partial video was saved.'));
+    const abort = () => settle(new Error(String(signal.reason || 'Recording interrupted.')));
+    const timer = setTimeout(() => settle(new Error('Clip frame preparation timed out. No partial video was saved.')), 10000);
+    for (const event of events) media.addEventListener(event, check);
+    media.addEventListener('error', fail);
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) { abort(); return; }
+    try {
+      if (media.error) { fail(); return; }
+      media.pause();
+      if (Math.abs(media.currentTime - target) > 0.04) media.currentTime = target;
+      check();
+    } catch { fail(); }
+  });
+}
+
 export function VideoPanel({ incoming, active = true }: { active?: boolean; incoming: RenderedClip | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mediaRef = useRef(new Map<string, HTMLVideoElement | HTMLImageElement>());
@@ -28,6 +60,7 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
   const rafRef = useRef<number | null>(null);
   const lastPaintRef = useRef(0);
   const recordingRef = useRef<RecordingSession | null>(null);
+  const preparingRef = useRef<AbortController | null>(null);
   const activeRef = useRef<string | null>(null);
   const lastIncoming = useRef<string | null>(null);
   const [clips, setClips] = useState<MediaClip[]>([]);
@@ -142,8 +175,17 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
     setPlaying(false);
   }, []);
 
-  useEffect(() => () => { recordingRef.current?.cancel(); recordingRef.current = null; stop(); }, [stop]);
-  useEffect(() => { if (!active) recordingRef.current?.cancel('Recording interrupted because the Workbench tab changed.'); }, [active]);
+  const cancelExport = (reason: string) => {
+    preparingRef.current?.abort(reason);
+    recordingRef.current?.cancel(reason);
+  };
+  useEffect(() => () => { preparingRef.current?.abort('Recording interrupted.'); preparingRef.current = null; recordingRef.current?.cancel(); recordingRef.current = null; stop(); }, [stop]);
+  useEffect(() => {
+    if (!active) {
+      preparingRef.current?.abort('Recording interrupted because the Workbench tab changed.');
+      recordingRef.current?.cancel('Recording interrupted because the Workbench tab changed.');
+    }
+  }, [active]);
 
   const ensureAudio = () => {
     if (!audioRef.current) {
@@ -183,7 +225,7 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
           pauseAll();
           activeRef.current = clip.id;
           const m = mediaRef.current.get(clip.id);
-          if (m instanceof HTMLVideoElement) { m.currentTime = at.sourceTime; void m.play().catch(() => { if (recordingRef.current) recordingRef.current.cancel('Clip playback failed. No partial video was saved.'); else setStatus('Playback was blocked by the browser.'); }); }
+          if (m instanceof HTMLVideoElement) { if (Math.abs(m.currentTime - at.sourceTime) > 0.04) m.currentTime = at.sourceTime; void m.play().catch(() => { if (recordingRef.current) recordingRef.current.cancel('Clip playback failed. No partial video was saved.'); else setStatus('Playback was blocked by the browser.'); }); }
         } else {
           const m = mediaRef.current.get(clip.id);
           if (m instanceof HTMLVideoElement && Math.abs(m.currentTime - at.sourceTime) > 0.35) m.currentTime = at.sourceTime;
@@ -196,15 +238,25 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
     step(start);
   };
 
-  const exportVideo = () => {
+  const exportVideo = async () => {
     const c = canvasRef.current;
-    if (!c || recordingRef.current || !clips.length) return;
+    if (!c || recordingRef.current || preparingRef.current || !clips.length) return;
+    const controller = new AbortController();
+    preparingRef.current = controller;
+    setRecording(true);
+    setStatus('Preparing clip frames…');
     try {
+      // Resume the audio mixer within the original user gesture.
       const a = ensureAudio();
+      await Promise.all(clips.map(async clip => {
+        const media = mediaRef.current.get(clip.id);
+        if (media instanceof HTMLVideoElement) await primeVideoFrame(media, clip.inPoint, controller.signal);
+        else if (!media?.complete || !media.naturalWidth) throw new Error(clip.name + ': source frame is unavailable.');
+      }));
+      if (controller.signal.aborted) throw new Error(String(controller.signal.reason));
       drawFrame(0);
       const session = startRecording(c, a.dest.stream.getAudioTracks(), fullHD ? 12_000_000 : 8_000_000, 'workbench-edit', (blob, ms) => fixWebmDuration(blob, ms, { logger: false }));
       recordingRef.current = session;
-      setRecording(true);
       setStatus('Recording in real time — keep this tab visible…');
       void session.result.then(({ blob, mime, filename, duration: encodedDuration }) => {
         if (recordingRef.current !== session) return;
@@ -218,8 +270,16 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
       });
       play(0, session.finish);
     } catch (err) {
+      controller.abort();
       recordingRef.current?.cancel();
-      setStatus(err instanceof Error ? err.message : 'Could not start recording.');
+      if (preparingRef.current === controller) {
+        setStatus(err instanceof Error ? err.message : 'Could not start recording.');
+      }
+    } finally {
+      if (preparingRef.current === controller) {
+        preparingRef.current = null;
+        if (!recordingRef.current) setRecording(false);
+      }
     }
   };
 
@@ -275,7 +335,7 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
           <button className={btn} disabled={!clips.length || recording} onClick={() => { if (playing) { setTime(lastPaintRef.current); stop(); } else play(time >= total ? 0 : time); }}>{playing ? 'Pause' : 'Play'}</button>
           <button className={btn} disabled={!clips.length || busy} onClick={splitAtPlayhead}>Split at playhead</button>
           <button className="rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-black text-white disabled:opacity-40" disabled={!clips.length || busy} onClick={exportVideo}>{recording ? 'Recording…' : 'Export video'}</button>
-          {recording && <button className={btn} onClick={() => recordingRef.current?.cancel('Recording cancelled. No partial video was saved.')}>Cancel export</button>}
+          {recording && <button className={btn} onClick={() => cancelExport('Recording cancelled. No partial video was saved.')}>Cancel export</button>}
           {output && <a className={btn} href={output.url} download={output.filename}>Download video</a>}
           <span className="text-xs text-slate-400">{Math.min(time, total).toFixed(1)} / {total.toFixed(1)} s</span>
         </div>

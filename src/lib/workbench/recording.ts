@@ -115,11 +115,15 @@ function readDuration(blob: Blob): Promise<number> {
 
 // Audio tracks can belong to the reusable audio mixer; stop only the canvas
 // tracks owned by this export. Unexpected stops must never publish partial clips.
-export function startRecording(canvas: HTMLCanvasElement, audioTracks: MediaStreamTrack[], bitrate: number, basename: string, repairWebm: WebmRepair): RecordingSession {
+export function startRecording(canvas: HTMLCanvasElement, audioTracks: MediaStreamTrack[], bitrate: number, basename: string, repairWebm: WebmRepair, captureMode: 'fixed-30' | 'canvas-changes' = 'fixed-30'): RecordingSession {
   const mime = pickRecorderMime(audioTracks.length > 0);
   if (!mime || typeof canvas.captureStream !== 'function') throw new Error('This browser cannot record canvas video (MediaRecorder unavailable).');
   if (document.hidden) throw new Error('Keep this tab visible to record video.');
-  const videoTracks = canvas.captureStream(30).getVideoTracks();
+  // Motion export has an independent deadline scheduler budgeting 30 paints/s.
+  // Capture on actual canvas changes instead of running a second independent
+  // 30 Hz sampler: Firefox can otherwise miss changed frames between samples.
+  // Video editing retains its tested fixed sampler; neither mode guarantees CFR.
+  const videoTracks = (captureMode === 'canvas-changes' ? canvas.captureStream() : canvas.captureStream(30)).getVideoTracks();
   const stream = new MediaStream([...videoTracks, ...audioTracks]);
   let rec: MediaRecorder;
   try { rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrate }); }

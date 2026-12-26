@@ -235,3 +235,94 @@ no user profile was used. Browser counter deltas are not a proof of all
 This is real device-host playback of a format qualification fixture, not
 physical display, GPU hardware-acceleration, speaker, mobile, Safari,
 QuickTime, long-form source-derived film or release certification.
+
+## 2026-12-25 ET — draft PR 194, Windows native source playback, Firefox follow-up
+
+**REAL — REMOTE VERIFIED:** The owner explicitly authorized only SHA
+`00202108728e7a0cfece3a165989bf20d13ce5f6`. Git Credential Manager sign-in
+was restored on DESKTOP-KS051V0 for Bboy9090; exact bundle and fetched
+commit verified. Independent remote reference check confirmed the same
+SHA on `fix/workbench-recording-container-20261225` and unchanged main
+`4502837b72b827fca403cb8b90dba329ff8c7c54`. Draft
+[PR #194](https://github.com/Bboy9090/SagaArchitect/pull/194) is open,
+unmerged, at the exact authorized SHA. All three observed PR workflows
+(Fan-Favorite Foundation, Creative desktop record integrity and Product
+identity source contract) completed successfully. No further SHA was
+pushed, no deployment or merge requested, no spending initiated.
+
+**REAL — NATIVE DEVICE-HOST TESTED:** Source-derived 3.5 s 1920×1080
+H.264/AAC local master from exact 0020210, 84 frames at 24 CFR, SHA-256
+`84a13eb0b833087723d5e2cf369bfa2ac57f59af5cd418d53ed844a52eb55b1f`.
+Both named Windows hosts verified these exact bytes, decoded video pixels
+in installed Edge, and completed native WinRT MediaClip metadata and
+MediaPlayer seek/position progression to the terminal state.
+
+| Host | Edge callbacks / dropped | Edge p95 interval | WinRT midpoint | WinRT wall time / position samples |
+| --- | --- | --- | --- | --- |
+| DESKTOP-KS051V0 | 83 / 0 | 50.3 ms | 1.75 s | 3.5564 s / 105 |
+| bj-90 | 83 / 0 | 50.1 ms | 1.75 s | 3.5843 s / 106 |
+
+Initial WinRT thumbnail COM collection and event subscription attempts
+failed; the working test uses actual MediaClip metadata and polls native
+PlaybackSession position/state, without claiming a MediaEnded event.
+Legacy WPF reported a 3 s duration for the 3.5 s source master on both
+hosts and failed the duration check. The separate exact 3.000 s audible
+reference passed WPF MediaOpened, midpoint seek and MediaEnded on both
+hosts, 3.066/3.060 s wall time, 47 position samples each.
+Script-file execution policy denied invocation; authorized direct
+PowerShell commands exercised the real APIs without changing policy.
+Windows Firefox was not installed; no new software installed. Mac was
+offline. All playback was muted and offscreen: physical display, speaker,
+GPU hardware decode, mobile device, Safari/QuickTime, longer production
+film and in-room audio acceptance are NOT certified.
+
+**PARTIAL — LOCAL REVIEW ONLY:** Repeated exact-0020210 Firefox 720p
+baseline: 195 draws / 18.68 draws/s, 175 decoded frames / 10.364 s =
+16.89 encoded FPS. Timer-paced Motion paints plus change-driven capture
+in preliminary trials improved draws to about 29/s; decoded rate peaked
+at 20.94 FPS at 720p and 20.09 at 1080p, below 23 FPS. Independent capture
+probe found fixed 30 Hz sampling encoded 103/150 drawn frames while
+change-driven captured 147/147. Manual requestFrame unavailable on this
+Firefox. Opaque canvas and 250 ms UI progress experiments did not
+reliably improve encoding; they were reverted. The faster shared Video
+capture experiment recorded black first-clip imagery behind visible
+titles; rejected. Retained local Motion-only timer/capture mode; Video
+keeps compositor scheduling and fixed sampling, preflights decoded
+source frames at in-points, avoids a redundant initial seek, and cancels
+pending preparation without replacing the previous download.
+
+The strengthened actual-decoded-color test rejected the earlier bad
+Firefox 720p and 1080p Video files at all first four sampled moments
+(0 chromatic pixels out of 1024). Repaired candidate samples show
+833/1024 colored pixels in the first clip and 768/1024 in the still.
+These are synthetic-fixture source-presence samples, not a claim that
+every possible source clip or frame has been verified.
+
+| Local trial | Motion frames / seconds / FPS | Motion canvas draws/s | Edited FPS | Full browser verdict |
+| --- | --- | --- | --- | --- |
+| Firefox 720p | 187 / 10.303 / 18.15 | 28.96 | 16.34 | Performance FAIL; 43 other PASS then seek timeout |
+| Firefox 1080p | 197 / 10.310 / 19.11 | 29.24 | 17.58 | 47 functional PASS, performance FAIL |
+| Chromium forced MP4 1080p | 282 / 10.303400 / 27.37 | 27.69 | 21.09 | 48 PASS including performance |
+
+The actual recorded 720p edited file that timed out was independently
+reloaded and sought to 1.7745 s twice in fresh Firefox pages, both reaching
+readyState 4. The exact baseline file also sought successfully. This
+supports intermittent app/runtime seek behavior, not closure of the
+initial full-browser failure. All tested local outputs above decoded
+every listed chromatic sample. Firefox WebM continues to expose FFmpeg
+unknown-size element warnings on Motion while decoding; no CFR claims
+about raw MediaRecorder recordings. No runtime candidate is release-ready
+until the 23 FPS performance gate and intermittent seek behavior are
+closed; local mastering can normalize timestamps but not recover missing
+source animation. Native host receipts apply only to pushed 0020210,
+not to this unpushed follow-up. No hosted build/staging migration was run.
+
+**REPEAT / STATIC CHECKS:** Full Firefox 720p retry completed all 47
+functional checks, including midpoint seek, cancel preserving download,
+all colored source sample gates and no uncaught page errors; 193 decoded
+frames / 10.310 s = 18.72 FPS, 29.10 canvas draws/s, edit 65 / 3.529 s =
+18.42 FPS. The 23 FPS performance gate still failed and the earlier
+seek timeout is retained as an intermittent failure. Candidate static
+qualification: release foundation 42/42, Creator Workbench 17/17,
+real FFmpeg 3/3, typecheck, lint, ZIES, source metadata identity and
+diff check all passed. Local review candidate only; no extra SHA pushed.

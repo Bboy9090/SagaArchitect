@@ -6,7 +6,7 @@ import { readingHold } from '@/lib/workbench/ai';
 import fixWebmDuration from 'fix-webm-duration';
 import type { MotionSource } from './model';
 import { startRecording, type RecordingSession } from '@/lib/workbench/recording';
-import { createFramePacer } from '@/lib/workbench/frame-pacing';
+import { createFramePacer, schedulePlaybackFrame } from '@/lib/workbench/frame-pacing';
 
 const OUT_W = 1280, OUT_H = 720;
 
@@ -15,7 +15,7 @@ export interface RenderedClip { url: string; blob: Blob; name: string; duration:
 export function MotionPanel({ source, active = true, onSendToVideo }: { active?: boolean; source: MotionSource | null; onSendToVideo: (clip: RenderedClip) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const rafRef = useRef<number | null>(null);
+  const cancelFrameRef = useRef<(() => void) | null>(null);
   const lastPaintRef = useRef(0);
   const recordingRef = useRef<RecordingSession | null>(null);
   const [ready, setReady] = useState(false);
@@ -86,8 +86,8 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
   useEffect(() => { if (ready && !playing) drawAt(time); }, [ready, time, drawAt, playing]);
 
   const stop = useCallback(() => {
-    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    rafRef.current = null;
+    cancelFrameRef.current?.();
+    cancelFrameRef.current = null;
     setPlaying(false);
   }, []);
 
@@ -109,7 +109,7 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
         if (frame.progress) setTime(frame.time);
         if (frame.done) { stop(); onDone?.(); return; }
       }
-      rafRef.current = requestAnimationFrame(step);
+      cancelFrameRef.current = schedulePlaybackFrame(pacer, Boolean(onDone), step);
     };
     step(start);
   };
@@ -119,7 +119,7 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
     if (!c || recordingRef.current) return;
     try {
       drawAt(0);
-      const session = startRecording(c, [], dims[0] === 1920 ? 10_000_000 : 6_000_000, 'motion-comic', (blob, ms) => fixWebmDuration(blob, ms, { logger: false }));
+      const session = startRecording(c, [], dims[0] === 1920 ? 10_000_000 : 6_000_000, 'motion-comic', (blob, ms) => fixWebmDuration(blob, ms, { logger: false }), 'canvas-changes');
       recordingRef.current = session;
       setRecording(true);
       setStatus('Recording in real time — keep this tab visible…');

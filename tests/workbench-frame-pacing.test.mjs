@@ -37,3 +37,36 @@ test('invalid and empty ranges fail closed', () => {
     assert.throws(() => createFramePacer(...range), /Invalid/);
   }
 });
+
+test('recording deadlines are absolute, skip elapsed slots, and include a fractional final frame', () => {
+  const p = createFramePacer(1000, 0.2, 0.25, 30);
+  assert.equal(p.tick(1000).time, 0.2);
+  assert.equal(p.nextDelayMs(1000), 34);
+  // Draws consume 22 ms: delay is remaining wall-clock budget, not a new 33 ms interval.
+  assert.equal(p.nextDelayMs(1022), 12);
+  const f = p.tick(1034);
+  assert.ok(f && !f.done);
+  assert.equal(p.nextDelayMs(1034), 16);
+  assert.ok(p.tick(1051).done);
+  assert.equal(p.nextDelayMs(1051), null);
+  const stalled = createFramePacer(1000, 0, 1);
+  stalled.tick(1000);
+  assert.equal(stalled.nextDelayMs(1200), 1);
+  assert.equal(stalled.tick(1201).time, 0.201);
+  assert.equal(stalled.stats().missedSlots, 5);
+  assert.equal(stalled.nextDelayMs(1201), 33);
+});
+
+test('recording progress can be decimated without dropping draw slots or final progress', () => {
+  const p = createFramePacer(0, 0, 2, 30, 250);
+  const frames = [];
+  for (let i = 0; i <= 120; i++) {
+    const f = p.tick(i * 1000 / 60);
+    if (f) frames.push(f);
+  }
+  assert.equal(frames.length, 61);
+  assert.ok(frames.filter(f=>f.progress).length <= 9);
+  assert.equal(frames.at(-1).progress, true);
+  assert.equal(frames.at(-1).time, 2);
+  assert.throws(()=>createFramePacer(0,0,1,30,0), /Invalid/);
+});

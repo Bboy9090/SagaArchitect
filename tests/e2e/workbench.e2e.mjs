@@ -33,6 +33,9 @@ await ctx.addInitScript(([key, p]) => { if (!localStorage.getItem(key)) localSto
 // Force negotiation into MP4 without mocking the encoder or encoded bytes.
 const forceMp4 = process.env.WORKBENCH_FORCE_MP4 === '1';
 const fullHD = process.env.WORKBENCH_FULL_HD === '1';
+const minMotionFps = process.env.WORKBENCH_MIN_MOTION_FPS === undefined
+  ? null : Number(process.env.WORKBENCH_MIN_MOTION_FPS);
+if (minMotionFps !== null && (!Number.isFinite(minMotionFps) || minMotionFps <= 0)) throw new Error('Invalid motion FPS qualification threshold.');
 const width = fullHD ? 1920 : 1280, height = fullHD ? 1080 : 720;
 if (forceMp4) await ctx.addInitScript(() => {
   const native = MediaRecorder.isTypeSupported.bind(MediaRecorder);
@@ -185,11 +188,27 @@ async function checkDownload(download, stem, section, timelineSeconds, withAudio
   const buf = fs.readFileSync(dest);
   const header = ext === '.mp4' ? buf.subarray(4, 8).toString() === 'ftyp' : buf.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
   ok(stem + ' bytes match filename', header && buf.length > 1000, `${buf.length} bytes`);
-  const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', dest], { encoding: 'utf8' }));
+  const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_format', '-show_streams', '-of', 'json', dest], { encoding: 'utf8' }));
   const format = probe.format.format_name;
   const video = probe.streams.find(s => s.codec_type === 'video');
   ok(stem + ' independently probes container and streams', (ext === '.mp4' ? format.includes('mp4') : format.includes('webm')) && video?.width === width && video?.height === height && (!withAudio || probe.streams.some(s => s.codec_type === 'audio')), format);
+  const decodedFrames = Number(video?.nb_read_frames);
+  const measuredFps = decodedFrames / Number(probe.format.duration);
+  ok(stem + ' actual encoded frames decoded', Number.isSafeInteger(decodedFrames) && decodedFrames > 0 && Number.isFinite(measuredFps),
+    decodedFrames + ' decoded frames / ' + probe.format.duration + ' s = ' + measuredFps.toFixed(2) + ' frames/s (not CFR)');
+  if (section === 'motion' && minMotionFps !== null)
+    ok('motion encoded FPS meets named performance gate', measuredFps >= minMotionFps, measuredFps.toFixed(2) + ' vs ' + minMotionFps + ' minimum');
   ok(stem + ' encoded duration agrees with timeline', Math.abs(Number(probe.format.duration) - timelineSeconds) < 1, probe.format.duration);
+  // The test fixture has colored source content. White title text over a black
+  // missing clip must not qualify as a decoded source frame.
+  const sampleTimes = section === 'video' ? [0.25, 0.75, 1.5, 2.5, 3] : [0.25, 0.75, 1.5, timelineSeconds / 2];
+  for (const sampleTime of sampleTimes) {
+    const rgb = execFileSync('ffmpeg', ['-v','error','-ss',String(sampleTime),'-i',dest,'-frames:v','1','-vf','scale=32:32','-f','rawvideo','-pix_fmt','rgb24','pipe:1']);
+    let chromatic = 0;
+    for (let i = 0; i + 2 < rgb.length; i += 3)
+      if (Math.max(rgb[i], rgb[i+1], rgb[i+2]) - Math.min(rgb[i], rgb[i+1], rgb[i+2]) > 15) chromatic++;
+    ok(stem + ' decoded colored source at ' + sampleTime.toFixed(2) + 's', rgb.length === 32*32*3 && chromatic >= 256, chromatic + '/1024 chromatic pixels');
+  }
   const media = await page.locator(`section:has([data-testid=${section}-canvas]) a:has-text("Download video")`).evaluate(async a => {
     const mime = window.workbenchBlobTypes.get(a.href);
     const v = document.createElement('video'); v.preload = 'auto'; v.muted = true;

@@ -79,7 +79,9 @@ test('recorder cancellation and unexpected stop never resolve a partial download
     globalThis.MediaRecorder = Recorder;
     for (const reason of ['cancel', 'unexpected-stop', 'visibility', 'encoder-error']) {
       const video = new Track(), audio = new Track();
-      const session = startRecording({ captureStream: () => ({ getVideoTracks: () => [video] }) }, [audio], 100, 'edit', async blob => blob);
+      let captureArgs;
+      const session = startRecording({ captureStream: (...args) => {captureArgs=args;return {getVideoTracks: () => [video]};} }, [audio], 100, 'edit', async blob => blob, reason === 'cancel' ? 'canvas-changes' : 'fixed-30');
+      assert.deepEqual(captureArgs, reason === 'cancel' ? [] : [30], 'explicit capture mode controls sampling');
       const rejected = assert.rejects(session.result, /interrupted|recorder failed/i);
       const recorder = Recorder.instances.at(-1);
       recorder.ondataavailable({ data: new Blob([webmHeader], { type: 'video/webm' }) });
