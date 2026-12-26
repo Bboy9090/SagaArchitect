@@ -46,22 +46,35 @@ Neither mode generates sound, equalizes dialogue, or repairs missing audio.
 
 Motion and Video now cap the wall-clock canvas presentation schedule at
 30 paint slots per second, omit missed slots rather than burst catch-up,
-and update progress at roughly 10 Hz. Motion preview still follows the
+and update ordinary progress at roughly 10 Hz (edited-video export at roughly 4 Hz). Motion preview still follows the
 compositor; Motion export uses timer deadlines and captures actual canvas
 changes on a dedicated, detached canvas at the selected native resolution.
 The visible preview repaints at roughly 4 Hz during export so CSS layout and
-compositor activity do not throttle the recording surface. Video keeps its existing
-compositor-paced, fixed 30 Hz capture path and waits for source video frames at
-clip in-points before starting the recorder; cancelled or failed preparation
-does not replace the previous download. A decoded-frame predicate checks
-readyState, dimensions, actual time and no pending seek. Preview seeks cancel
-superseded requests rather than accepting a timeout. A finalized recording
-must decode, seek to the midpoint, and seek back before a new download is
-admitted. The alternative Video timer/change-mode
-capture experiment produced missing source imagery and was not retained.
-These are scheduling changes, **not** a guaranteed encoded FPS. The named
-23 FPS target qualifies raw Motion recording only; edited Video has separate
-measured rates (Firefox was still below 23 FPS). The local 24 CFR verification
+compositor activity do not throttle the recording surface. Video also records
+actual changes on a dedicated, detached, full-resolution canvas, but retains
+compositor-paced drawing of decoded media instead of Motion's timer scheduler.
+The preview copies the captured surface roughly four times per second during
+recording; ordinary preview remains compositor-paced. The detached edited-video
+canvas is opaque, but still composites source art onto black at the original
+resolution and bitrate. Video waits for decoded source
+frames at clip in-points before starting the recorder; cancelled or failed
+preparation does not replace the previous download. A decoded-frame predicate
+checks readyState, dimensions, actual time and no pending seek. Preview seeks
+cancel superseded requests rather than accepting a timeout. A finalized
+recording must decode, seek to the midpoint, and seek back before a new download
+is admitted. For video-source sequences, WebAudio must actually resume and its
+render clock must advance before recording; an interrupted or stalled graph is
+rejected. An all-image sequence has no source audio, so does not require a mixer
+or encode an invented silent track. When audio is recorded, an offline audio
+context decodes the actual muxed output and rejects absent/invalid audio or
+decoded audio/video duration skew over 150 ms. This bounds raw track coverage,
+not sample-accurate synchronization or proof of nonzero signal for every input
+(silence may be intentional). Large files can require significant temporary
+audio decode memory; inability to validate rejects the output. The separate
+mastering step retains its stricter decoded-audio interval checks. The earlier Video timer/change-mode experiment produced missing
+source imagery and remains rejected: the new path keeps compositor scheduling.
+These are scheduling changes, **not** a guaranteed encoded FPS. Qualification
+measures raw Motion and edited Video separately; the local 24 CFR verification
 remains separate and cannot restore lost animation.
 
 The script independently probes the encoded media and decodes all video frame
@@ -88,9 +101,31 @@ browser harness also accepts `WORKBENCH_FULL_HD=1` and
 `WORKBENCH_FORCE_MP4=1` to exercise the actual 1080p MP4 path. It counts
 actual decoded frames and verifies colored fixture pixels at multiple points
 in both clips, rather than equating titles or metadata with successful
-decoding. Set `WORKBENCH_MIN_MOTION_FPS=23` for the explicit real-time
-performance gate. A decoded frame-rate failure is not waived by a valid
+decoding. Set `WORKBENCH_MIN_MOTION_FPS=23 WORKBENCH_MIN_VIDEO_FPS=23` for explicit
+raw Motion and edited-video performance gates. A decoded frame-rate failure is not waived by a valid
 container, good canvas draw rate, or later CFR normalization.
+
+For a distinct moving-source and audio-cut qualification against a loopback
+development server (use the same disposable authentication secret):
+
+```bash
+WORKBENCH_BROWSER=firefox WORKBENCH_FULL_HD=1 WORKBENCH_MIN_VIDEO_FPS=23 \
+  node tests/e2e/workbench-audio-edit.e2e.mjs http://127.0.0.1:3200 /tmp/workbench-av-proof
+```
+
+The test generates two original moving-color/isolated-tone fixtures, imports
+and trims both, compares actual decoded pixels and motion with the independent
+source frames, measures decoded audio frequencies and amplitudes before and
+after the cut, and checks nonmonotonic browser seeks. A silent audio stream
+does not pass. This is a synthetic functional test, not a hardware speaker or
+arbitrary-format guarantee. `WORKBENCH_EXPECT_AUDIO_BLOCKED=1` is an explicit
+negative test for an executor with no working audio backend: an export must
+report the blocked mixer and not publish a download. Do not use it on a working
+audio backend. Linux headless Firefox on the available executor required an
+existing, private PulseAudio loopback virtual sink to advance the genuine audio
+render graph. The test used the real media/encoder; the virtual sink is
+not a physical speaker, does not synthesize source audio, and is not a production
+browser setting.
 
 H.264/AAC is a compatibility-oriented master format, not certification for
 a specific OS/player. Safari, QuickTime, physical mobile and other native player
@@ -142,7 +177,7 @@ missing; no new dependencies were installed.
 On an interactive Windows host running Windows PowerShell in STA mode:
 
 ```powershell
-.\tests\e2e\workbench-native-windows-visible.ps1 -Path reference-master.mp4 -ExpectedSha256 $referenceSha -ReceiptPath $receiptPath
+.\tests\e2e\workbench-native-windows-visible.ps1 -Path reference-master.mp4 -ExpectedSha256 $referenceSha -ReceiptPath $receiptPath -ExpectedDuration 3.0
 ```
 
 This is an opt-in, visible, unmuted, up-to-three-play reference fixture test

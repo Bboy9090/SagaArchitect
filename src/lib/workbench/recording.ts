@@ -73,6 +73,42 @@ export async function verifyRecordedMedia(blob: Blob, signal?: AbortSignal): Pro
   }
 }
 
+// Browser MediaRecorder may produce a valid video and apparently live audio
+// track with truncated audio packets. Decode the actual muxed output via an
+// offline context (no speaker/output device required) before admitting it.
+export function assertAudioCoverage(decodedAudioSeconds: number, decodedVideoSeconds: number, maxSkewSeconds = 0.15): void {
+  if (!Number.isFinite(decodedAudioSeconds) || !Number.isFinite(decodedVideoSeconds) ||
+    !Number.isFinite(maxSkewSeconds) || maxSkewSeconds < 0 || decodedAudioSeconds <= 0 || decodedVideoSeconds <= 0 ||
+    Math.abs(decodedAudioSeconds - decodedVideoSeconds) > maxSkewSeconds) {
+    throw new Error('Recorded audio duration does not match the video. No partial audio export was saved.');
+  }
+}
+
+export async function verifyRecordedAudio(blob: Blob, videoSeconds: number, signal: AbortSignal): Promise<void> {
+  if (typeof OfflineAudioContext === 'undefined') throw new Error('This browser cannot verify recorded audio. No unverified export was saved.');
+  const context = new OfflineAudioContext(1, 1, 48000);
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let abort: (() => void) | undefined;
+  const interrupted = new Promise<never>((_, reject) => {
+    abort = () => reject(new Error(String(signal.reason || 'Audio verification interrupted.')));
+    signal.addEventListener('abort', abort, { once: true });
+    timeout = setTimeout(() => reject(new Error('Recorded audio verification timed out.')), 30000);
+    if (signal.aborted) abort();
+  });
+  try {
+    const decoded = await Promise.race([
+      blob.arrayBuffer().then(bytes => context.decodeAudioData(bytes)),
+      interrupted,
+    ]);
+    if (!decoded.numberOfChannels || !decoded.length || !Number.isFinite(decoded.sampleRate) || decoded.sampleRate <= 0)
+      throw new Error('Recorded audio could not be decoded.');
+    assertAudioCoverage(decoded.duration, videoSeconds);
+  } finally {
+    clearTimeout(timeout);
+    if (abort) signal.removeEventListener('abort', abort);
+  }
+}
+
 // Shared Workbench recording contract. The requested MIME is only a negotiation
 // hint: never name a downloadable file until its recorded container is checked.
 export type RecordingMime = 'video/webm' | 'video/mp4';
@@ -171,10 +207,10 @@ export function startRecording(canvas: HTMLCanvasElement, audioTracks: MediaStre
   const mime = pickRecorderMime(audioTracks.length > 0);
   if (!mime || typeof canvas.captureStream !== 'function') throw new Error('This browser cannot record canvas video (MediaRecorder unavailable).');
   if (document.hidden) throw new Error('Keep this tab visible to record video.');
-  // Motion export has an independent deadline scheduler budgeting 30 paints/s.
-  // Capture on actual canvas changes instead of running a second independent
-  // 30 Hz sampler: Firefox can otherwise miss changed frames between samples.
-  // Video editing retains its tested fixed sampler; neither mode guarantees CFR.
+  // Motion uses deadline-paced paints; edited video uses compositor-paced
+  // decoded-media paints. Both can record changes on detached canvases rather
+  // than running a second independent 30 Hz sampler (which can miss frames
+  // in Firefox). Neither capture mode guarantees CFR.
   const videoTracks = (captureMode === 'canvas-changes' ? canvas.captureStream() : canvas.captureStream(30)).getVideoTracks();
   const stream = new MediaStream([...videoTracks, ...audioTracks]);
   let rec: MediaRecorder;
@@ -216,6 +252,7 @@ export function startRecording(canvas: HTMLCanvasElement, audioTracks: MediaStre
       if (!blob.size || await detectRecordingMime(blob) !== checked.mime) throw new Error('Video finalization produced an invalid container.');
       const typed = new Blob([blob], { type: checked.mime });
       const duration = await verifyRecordedMedia(typed, verification.signal);
+      if (audioTracks.length) await verifyRecordedAudio(typed, duration, verification.signal);
       if (settled) return;
       settled = true;
       resolveResult({ ...checked, blob: typed, duration });

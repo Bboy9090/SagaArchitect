@@ -18,6 +18,7 @@ import fixWebmDuration from 'fix-webm-duration';
 import type { RenderedClip } from './MotionPanel';
 import { startRecording, seekDecodedFrame, type RecordingSession } from '@/lib/workbench/recording';
 import { createFramePacer } from '@/lib/workbench/frame-pacing';
+import { waitForRunningAudioMixer } from '@/lib/workbench/audio-mixer';
 
 interface MediaClip extends SequenceClip { kind: 'video' | 'image'; url: string; owned: boolean; }
 
@@ -30,6 +31,7 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
   const recordingRef = useRef<RecordingSession | null>(null);
   const preparingRef = useRef<AbortController | null>(null);
   const previewSeekRef = useRef<AbortController | null>(null);
+  const previewAudioRef = useRef<AbortController | null>(null);
   const activeRef = useRef<string | null>(null);
   const lastIncoming = useRef<string | null>(null);
   const [clips, setClips] = useState<MediaClip[]>([]);
@@ -93,8 +95,8 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
     }
   };
 
-  const drawFrame = useCallback((t: number) => {
-    const c = canvasRef.current;
+  const drawFrame = useCallback((t: number, target?: HTMLCanvasElement) => {
+    const c = target ?? canvasRef.current;
     if (!c) return;
     const ctx = c.getContext('2d')!;
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
@@ -144,6 +146,8 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
   const pauseAll = () => { mediaRef.current.forEach(m => { if (m instanceof HTMLVideoElement) m.pause(); }); };
 
   const stop = useCallback(() => {
+    previewAudioRef.current?.abort();
+    previewAudioRef.current = null;
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
     activeRef.current = null;
@@ -177,24 +181,51 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
         a.sources.set(c.id, src);
       }
     }
-    void a.ctx.resume();
     return a;
   };
 
-  const play = (from: number, onDone?: () => void) => {
+  const play = (from: number, onDone?: () => void, captureCanvas?: HTMLCanvasElement) => {
     if (!clips.length || total <= from) return;
     previewSeekRef.current?.abort();
     stop();
-    ensureAudio();
+    // The export preflights a running audio graph before starting capture.
+    // Ordinary preview resumes in the click gesture and reports a blocked mixer.
+    if (!captureCanvas && clips.some(clip => clip.kind === 'video')) {
+      const controller = new AbortController();
+      previewAudioRef.current = controller;
+      try {
+        const a = ensureAudio();
+        void waitForRunningAudioMixer(a.ctx, controller.signal).catch(err => {
+          if (previewAudioRef.current !== controller || controller.signal.aborted) return;
+          stop();
+          setStatus(err instanceof Error ? err.message : 'Audio playback was blocked.');
+        });
+      } catch (err) {
+        stop();
+        setStatus(err instanceof Error ? err.message : 'Audio playback was blocked.');
+        return;
+      }
+    }
     setPlaying(true);
     const start = performance.now();
-    const pacer = createFramePacer(start, from, total);
+    const pacer = createFramePacer(start, from, total, 30, captureCanvas ? 250 : 100);
+    let lastPreview = -Infinity;
+    const paint = (t: number, now: number, done = false) => {
+      // Keep decoded video draws synchronized with the compositor. Recording
+      // happens on a separate full-resolution surface; the visible preview
+      // copies only occasional frames instead of recompositing every paint.
+      drawFrame(t, captureCanvas);
+      if (captureCanvas && (done || now - lastPreview >= 250)) {
+        canvasRef.current?.getContext('2d')?.drawImage(captureCanvas, 0, 0, W, H);
+        lastPreview = now;
+      }
+    };
     const step = (now: number) => {
       const frame = pacer.tick(now);
       if (!frame) { rafRef.current = requestAnimationFrame(step); return; }
       const t = frame.time;
       lastPaintRef.current = t;
-      if (frame.done) { pauseAll(); drawFrame(Math.max(0, total - 0.001)); setTime(total); stop(); onDone?.(); return; }
+      if (frame.done) { pauseAll(); paint(Math.max(0, total - 0.001), now, true); setTime(total); stop(); onDone?.(); return; }
       const at = locate(clips, t);
       if (at) {
         const clip = clips[at.index];
@@ -208,7 +239,7 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
           if (m instanceof HTMLVideoElement && Math.abs(m.currentTime - at.sourceTime) > 0.35) m.currentTime = at.sourceTime;
         }
       }
-      drawFrame(t);
+      paint(t, now);
       if (frame.progress) setTime(t);
       rafRef.current = requestAnimationFrame(step);
     };
@@ -225,28 +256,44 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
     setStatus('Preparing clip frames…');
     try {
       // Resume the audio mixer within the original user gesture.
-      const a = ensureAudio();
-      await Promise.all(clips.map(async clip => {
+      const a = clips.some(clip => clip.kind === 'video') ? ensureAudio() : null;
+      // Start the mixer within the original click, then require a live audio
+      // render clock. An audio track object alone does not prove real samples.
+      await Promise.all([a ? waitForRunningAudioMixer(a.ctx, controller.signal) : Promise.resolve(), ...clips.map(async clip => {
         const media = mediaRef.current.get(clip.id);
         if (media instanceof HTMLVideoElement) await seekDecodedFrame(media, clip.inPoint, controller.signal);
         else if (!media?.complete || !media.naturalWidth) throw new Error(clip.name + ': source frame is unavailable.');
-      }));
+      })]);
       if (controller.signal.aborted) throw new Error(String(controller.signal.reason));
-      drawFrame(0);
-      const session = startRecording(c, a.dest.stream.getAudioTracks(), fullHD ? 12_000_000 : 8_000_000, 'workbench-edit', (blob, ms) => fixWebmDuration(blob, ms, { logger: false }));
+      const captureCanvas = document.createElement('canvas');
+      captureCanvas.width = W; captureCanvas.height = H;
+      captureCanvas.dataset.testid = 'video-recording-canvas';
+      // The timeline is composited on black; an opaque capture surface avoids
+      // unused alpha storage/processing while preserving source composition.
+      if (!captureCanvas.getContext('2d', { alpha: false })) throw new Error('Could not create recording canvas.');
+      drawFrame(0, captureCanvas);
+      const session = startRecording(captureCanvas, a?.dest.stream.getAudioTracks() ?? [], fullHD ? 12_000_000 : 8_000_000, 'workbench-edit', (blob, ms) => fixWebmDuration(blob, ms, { logger: false }), 'canvas-changes');
       recordingRef.current = session;
-      setStatus('Recording in real time — keep this tab visible…');
+      setStatus('Recording in real time — preview updates periodically; keep this tab visible…');
       void session.result.then(({ blob, mime, filename, duration: encodedDuration }) => {
         if (recordingRef.current !== session) return;
         if (output) URL.revokeObjectURL(output.url);
         setOutput({ url: URL.createObjectURL(blob), size: blob.size, filename });
-        setStatus(`Exported ${(blob.size / 1024 / 1024).toFixed(2)} MB ${mime} · ${total.toFixed(1)} s timeline · ${encodedDuration.toFixed(2)} s encoded · ${W}×${H}. Rendered in real time with clip audio.`);
+        setStatus(`Exported ${(blob.size / 1024 / 1024).toFixed(2)} MB ${mime} · ${total.toFixed(1)} s timeline · ${encodedDuration.toFixed(2)} s encoded · ${W}×${H}. Rendered in real time${a ? ' · audio mixer active' : ' · no source video audio'}.`);
       }).catch(err => {
         if (recordingRef.current === session) { stop(); setStatus(err.message); }
       }).finally(() => {
         if (recordingRef.current === session) { recordingRef.current = null; setRecording(false); }
       });
-      play(0, session.finish);
+      const audioClockStart = a?.ctx.currentTime;
+      play(0, () => {
+        // Reject a mixer interrupted during export as well as a stalled start.
+        if (a && (a.ctx.state !== 'running' || audioClockStart === undefined || a.ctx.currentTime - audioClockStart < Math.max(0.02, total - 0.12))) {
+          session.cancel('Audio mixer stalled during recording. No partial video was saved.');
+          return;
+        }
+        session.finish();
+      }, captureCanvas);
     } catch (err) {
       controller.abort();
       recordingRef.current?.cancel();

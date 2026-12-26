@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkedRecording, detectRecordingMime, pickRecorderMime } from '../src/lib/workbench/recording.ts';
+import { checkedRecording, detectRecordingMime, pickRecorderMime, assertAudioCoverage } from '../src/lib/workbench/recording.ts';
 
 // Header fixtures only; real encoded/playable files are exercised in e2e.
 const webmHeader = Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0x87, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]);
@@ -131,4 +131,12 @@ test('decoded seeks never treat metadata or a timer as a successful frame', asyn
   const interrupted = seekDecodedFrame(new Media(), 1, controller.signal, 100);
   controller.abort('superseded preview');
   await assert.rejects(interrupted, /superseded preview/);
+});
+
+
+test('decoded audio coverage rejects truncated, excessive, zero and non-finite durations', () => {
+  assert.doesNotThrow(() => assertAudioCoverage(3.95, 4.02));
+  assert.throws(() => assertAudioCoverage(3.7135, 4.015), /audio duration/);
+  assert.throws(() => assertAudioCoverage(4.5, 4.015), /audio duration/);
+  for (const invalid of [0, NaN, Infinity, -1]) assert.throws(() => assertAudioCoverage(invalid, 4), /audio duration/);
 });

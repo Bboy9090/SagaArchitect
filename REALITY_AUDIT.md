@@ -445,3 +445,126 @@ reference is deliberately not presented as sound from the silent edit.
 The Mac remained offline on repeated device inventory checks after the
 owner indicated intent to wake it. No genuine Safari, QuickTime or native
 mobile editor session yet; hold release and keep candidate local.
+
+## 2026-12-26 ET — edited-video performance, audio admission and exact owner-authorized push
+
+**Authority:** Started at local `a4a41883761a02cf74a7e33ec0932b9d8e3c9cb4`,
+remote `00202108728e7a0cfece3a165989bf20d13ce5f6`, draft PR #194.
+The owner explicitly authorized that exact a4a4188 SHA only. Git Credential
+Manager on DESKTOP-KS051V0 accepted the verified 26,245-byte incremental bundle
+SHA-256 `135c2fe3199c96a7b69c7e6fbc1ae9456d5fc74ac71cfcd348ae3a058ed67092`.
+The fast-forward push completed; its trailing PowerShell readback predicate
+had a parameter-parsing error after the successful push. Independent
+`git ls-remote` and GitHub PR readback both confirmed exact a4a4188, still draft,
+open, unmerged, and unchanged main `4502837b72b827fca403cb8b90dba329ff8c7c54`.
+All three exact-head observed PR workflows completed successfully (Fan-Favorite
+Foundation 51903437812, Product identity source contract 51903437837,
+Creative desktop record integrity 51903437747). GitHub reported one existing
+low-severity default-branch advisory; not changed in this scope. The PR body
+retains the earlier receipt and labels subsequent local work unpushed.
+
+**REAL — AUTOMATED TESTED (LOCAL FOLLOW-UP, NOT ON REMOTE a4a4188):**
+Edited Video records a separate native-dimension, opaque canvas using change
+capture and compositor-paced decoded-media draws. Preview copies and export
+progress update ~4 Hz; ordinary preview stays compositor-paced. Original
+bitrates and source content preserved. Standalone early Firefox 720/1080
+edits improved from ~17 FPS to 28.51/28.68 FPS. Do not conflate earlier
+silent/no-audio-backend runs with audio-qualified runs. Chromium initial
+22.72 FPS comparison failed the 23 gate; retry 25.86 FPS passed.
+
+**REAL — PRODUCTION FAILURE CONTROL / EXECUTOR LIMITATION:** The new two-tone
+test found Firefox's default-headless export contained entirely silent Opus,
+despite the source having 440/700 Hz isolated tones. FFmpeg decoded mean/max
+-91 dB (zero PCM); Chromium forced MP4 had actual signal. Removing CORS did
+not solve it, so the unrelated change was reverted. An independent oscillator
+and attached/detached media probes found AudioContext suspended at currentTime
+0 with no available audio backend. /dev/snd and system PulseAudio were
+unavailable. An explicit mock-context diagnostic did not resolve it and was
+not retained. An existing local PulseAudio private loopback null sink enabled
+genuine decoded-source WebAudio/MediaRecorder data (analyzer RMS ~0.088;
+decoded mean -21.4 dB). No production mock, fake tone injection, installed
+packages, system audio setting, or network service beyond the loopback test
+executor. The temporary sink was stopped.
+
+Production now starts and checks an advancing AudioContext clock within the
+original user gesture; the start is bounded, abortable and rejects suspended,
+blocked or stalled mixers. Audio graph interruption during recording fails
+closed. An image-only sequence does not create a source audio stream. Muxed
+audio is independently decoded via OfflineAudioContext before admitting the
+download; invalid/absent coverage or decoded duration mismatch >150 ms rejects
+the result. Audio-bearing input may legitimately be silent; duration and graph
+clock are not proof of nonzero source audio. Full-file decoding requires
+temporary memory and unsupported/too-large recordings fail rather than
+being silently admitted. Real no-sink Firefox negative fixture passed 5/5
+including no download and re-enabled export after failure. Unit negatives
+cover never-settling resume, stalled clock, blocked resume and cancel, plus
+truncated/invalid audio duration. This does not certify every input format,
+device audio stack or long-duration edit.
+
+### Exact local final recording logic, actual files
+
+All browser tests are loopback dev, Linux desktop runners, synthetic user
+and source fixtures only. Firefox tests here use an explicitly disclosed
+private virtual audio sink; actual decoded media and actual recorder bytes,
+not generated replacement samples. Browser FPS uses FFprobe decoded frame
+count divided by actual media duration, never post-mastering. Full app suite
+includes independent color samples, four actual seeks per export, rapid
+scrub pixel/reference match and cancellation.
+
+| Run | Motion FPS | Edited FPS | Verdict |
+|---|---:|---:|---|
+| Firefox 1080 full | 23.16 | 23.84 | 51/51 |
+| Firefox 720 full | 29.49 | 24.81 | 51/51 |
+| Chromium 1080 forced actual MP4 full | 25.85 | 27.88 | 51/51 |
+| Chromium 1080 MP4 desktop touch viewport | 27.58 | 25.91 | 53/53 (not native mobile) |
+| Firefox 1080 two real moving clips/two tones | n/a | 24.32 | 23/23 |
+| Chromium 1080 two real moving clips/two tones | n/a | 29.39 | 23/23 |
+| Firefox 720 two real moving clips/two tones repeat | n/a | 25.34 | 23/23 |
+
+Earlier virtual-sink 1080 AV output had ~295 ms missing audio tail and failed;
+the earlier full Firefox 1080 edited export missed FPS (21.94). Optimized
+recording and actual audio verification corrected the admitted 1080 outputs.
+Two final Firefox 720 AV trials were deliberately **not admitted**: one
+decoded-audio-coverage failure and one runtime mixer-clock stall. A separate
+repeat, 102 decoded frames / 4.026s, passed all AV checks. Therefore raw 23 FPS
+was achieved on admitted tested files at both resolutions, but intermittent
+audio/render-clock reliability in this environment remains an open gate, and
+neither a universal FPS guarantee nor a release-ready claim is warranted.
+All failures, including initial test CSP blocked blob fetch (test instrumentation
+corrected to observe actual Blob MIME instead), are retained. No encoded files
+were postprocessed to meet the raw FPS gate.
+
+### REAL — INDEPENDENTLY VERIFIED: actual mastered editor export
+
+The revised Firefox 1080 audio-cut raw source, 98 decoded frames / 4.03 s,
+passed both source colors, moving marker comparisons at independently decoded
+source times, actual spectral/RMS measures for both 440 and 700 Hz tones,
+transition before/after intended 2.0s cut (last A 1.95, first B 2.10), four
+nonmonotonic decoded seeks and no uncaught page errors. Real FFmpeg local
+mastering produced exact 445,729-byte SHA-256
+`c552f8857c372e1a45c5f494c04ac188761fa0711c84c6d8ff4f415e315cbec7`,
+1920×1080 H.264/AAC, 96 decoded CFR frames, 4.000 s video, 4.020 s
+container, -16.01 LUFS, -14.4 dBTP, source/output decoded audio interval
+start 0.007/0 and endpoint 4.020/4.039 seconds (within 50 ms).
+On both DESKTOP-KS051V0 and bj-90 exact source SHA and length were independently
+verified prior to playback, with visible/unmuted native WPF media playback
+at unchanged system volume and 25% player volume. Both opened, completed
+three cycles, 1920×1080, 4 s reported native duration, 111/113 real position
+samples, maximum 4 s, visible, no error. Both owners' observations: moving
+red-to-blue picture and both clear tones. This proves actual visible/acoustic
+playback of that exact local source-derived master on these hosts, not GPU
+acceleration or native editor execution. Initial bj-90 path mismatch failed
+transfer, then ten independently named chunks in the verified account path
+were assembled and SHA-gated before playback; no failed transfer played.
+Prior user-confirmed Android reference playback remains distinct from this
+new source-derived artifact. Physical native Android/iOS editor and Mac
+Safari/QuickTime unqualified: Mac offline through latest device inventory.
+No merge, deployment, store action, new remote branch, push of this local
+follow-up, or spending.
+
+Static checks on final local source: release foundation 48/48, Creator
+Workbench 17/17, real FFmpeg media 3/3, TypeScript, ESLint, ZIES, product
+identity and whitespace checks all exited zero. No hosted build/migration,
+distribution/signing or store qualification was invoked. The generated
+Next AGENTS.md append and Python bytecode refresh were removed by restoring
+only the original tracked baseline bytes.

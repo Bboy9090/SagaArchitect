@@ -40,6 +40,8 @@ const fullHD = process.env.WORKBENCH_FULL_HD === '1';
 const minMotionFps = process.env.WORKBENCH_MIN_MOTION_FPS === undefined
   ? null : Number(process.env.WORKBENCH_MIN_MOTION_FPS);
 if (minMotionFps !== null && (!Number.isFinite(minMotionFps) || minMotionFps <= 0)) throw new Error('Invalid motion FPS qualification threshold.');
+const minVideoFps = process.env.WORKBENCH_MIN_VIDEO_FPS === undefined ? null : Number(process.env.WORKBENCH_MIN_VIDEO_FPS);
+if (minVideoFps !== null && (!Number.isFinite(minVideoFps) || minVideoFps <= 0)) throw new Error('Invalid edited-video FPS qualification threshold.');
 const width = fullHD ? 1920 : 1280, height = fullHD ? 1080 : 720;
 if (forceMp4) await ctx.addInitScript(() => {
   const native = MediaRecorder.isTypeSupported.bind(MediaRecorder);
@@ -222,6 +224,8 @@ async function checkDownload(download, stem, section, timelineSeconds, withAudio
     decodedFrames + ' decoded frames / ' + probe.format.duration + ' s = ' + measuredFps.toFixed(2) + ' frames/s (not CFR)');
   if (section === 'motion' && minMotionFps !== null)
     ok('motion encoded FPS meets named performance gate', measuredFps >= minMotionFps, measuredFps.toFixed(2) + ' vs ' + minMotionFps + ' minimum');
+  if (section === 'video' && minVideoFps !== null)
+    ok('edited video encoded FPS meets named performance gate', measuredFps >= minVideoFps, measuredFps.toFixed(2) + ' vs ' + minVideoFps + ' minimum');
   ok(stem + ' encoded duration agrees with timeline', Math.abs(Number(probe.format.duration) - timelineSeconds) < 1, probe.format.duration);
   // The test fixture has colored source content. White title text over a black
   // missing clip must not qualify as a decoded source frame.
@@ -349,7 +353,13 @@ const preview = await page.waitForFunction(expected => {
 ok('rapid scrub displays latest decoded source frame', true, JSON.stringify(await preview.jsonValue()));
 
 await page.click('section:has([data-testid=video-canvas]) button:has-text("Export video")');
-await waitStatus(/Exported [\d.]+ MB video\/(webm|mp4) · 3\.5 s/, 'video-status', 60000);
+await waitStatus(/Exported [\d.]+ MB video\/(webm|mp4) · 3\.5 s|Audio mixer|Recorded audio|No partial|No unverified|failed|timed out/i, 'video-status', 60000);
+const terminalVideoStatus = await page.textContent('[data-testid=video-status]');
+if (!/Exported [\d.]+ MB video\/(webm|mp4) · 3\.5 s/.test(terminalVideoStatus)) {
+  ok('video export completed', false, terminalVideoStatus);
+  await browser.close();
+  process.exit(1);
+}
 const [vdl] = await Promise.all([page.waitForEvent('download'), page.click('section:has([data-testid=video-canvas]) a:has-text("Download video")')]);
 await checkDownload(vdl, 'workbench-edit', 'video', 3.5, true);
 const videoSection = page.locator('section:has([data-testid=video-canvas])');
