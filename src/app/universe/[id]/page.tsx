@@ -541,6 +541,9 @@ export default function CanonCorePage({ params }: CanonPageProps) {
       content: (
         <div className="space-y-3">
           <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={() => router.push(`/universe/${id}/locations`)}>
+              View All Locations
+            </Button>
             <Button variant="ghost" size="sm" loading={genLoading === 'locations'} onClick={generateLocations}>
               ✨ Generate Locations
             </Button>

@@ -79,6 +79,9 @@ export default function StoriesPage({ params }: StoriesPageProps) {
   const [genError, setGenError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
+  // Story being edited: its draft title and text (null when only viewing).
+  const [storyDraft, setStoryDraft] = useState<{ title: string; content: string } | null>(null);
+  const [savingStory, setSavingStory] = useState(false);
   const [selectedFormat, setSelectedFormat] = useState<StoryFormat>('opening_chapter');
   const [focusPrompt, setFocusPrompt] = useState('');
   const [activeStory, setActiveStory] = useState<GeneratedStory | null>(null);
@@ -143,10 +146,32 @@ export default function StoriesPage({ params }: StoriesPageProps) {
       const stored = isDbMode() ? await dbSaveStory(id, story) : (saveStory(story), story);
       setStories(prev => [stored, ...prev]);
       setActiveStory(stored);
+      setStoryDraft(null);
     } catch (err) {
       setGenError(generationErrorMessage(err));
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleSaveStoryEdit = async () => {
+    if (!activeStory || !storyDraft) return;
+    if (!storyDraft.title.trim() || !storyDraft.content.trim()) {
+      setActionError('A story needs a title and text');
+      return;
+    }
+    const updated: GeneratedStory = { ...activeStory, title: storyDraft.title.trim(), content: storyDraft.content };
+    setSavingStory(true);
+    setActionError('');
+    try {
+      const stored = isDbMode() ? await dbSaveStory(id, updated) : (saveStory(updated), updated);
+      setStories(prev => prev.map(st => (st.id === stored.id ? stored : st)));
+      setActiveStory(stored);
+      setStoryDraft(null);
+    } catch (err) {
+      setActionError(loadErrorMessage(err));
+    } finally {
+      setSavingStory(false);
     }
   };
 
@@ -157,7 +182,7 @@ export default function StoriesPage({ params }: StoriesPageProps) {
       if (isDbMode()) await dbDeleteStory(id, storyId);
       else deleteStory(id, storyId);
       setStories(prev => prev.filter(s => s.id !== storyId));
-      if (activeStory?.id === storyId) setActiveStory(null);
+      if (activeStory?.id === storyId) { setActiveStory(null); setStoryDraft(null); }
     } catch (err) {
       setActionError(loadErrorMessage(err));
     }
@@ -290,7 +315,16 @@ export default function StoriesPage({ params }: StoriesPageProps) {
               <div className="bg-[#0f0f1a] border border-[#c9a84c]/20 rounded-lg overflow-hidden">
                 <div className="flex items-start justify-between p-4 border-b border-[#c9a84c]/10">
                   <div>
-                    <h3 className="font-bold text-white">{activeStory.title}</h3>
+                    {storyDraft ? (
+                      <input
+                        aria-label="Story title"
+                        className="w-full bg-[#0a0a0f] border border-[#c9a84c]/30 text-white rounded px-2 py-1 text-sm font-bold"
+                        value={storyDraft.title}
+                        onChange={e => setStoryDraft(d => (d ? { ...d, title: e.target.value } : d))}
+                      />
+                    ) : (
+                      <h3 className="font-bold text-white">{activeStory.title}</h3>
+                    )}
                     <div className="flex items-center gap-2 mt-1">
                       <span className="text-xs bg-[#c9a84c]/10 text-[#c9a84c] rounded px-2 py-0.5">
                         {FORMAT_OPTIONS.find(f => f.format === activeStory.format)?.label}
@@ -305,6 +339,22 @@ export default function StoriesPage({ params }: StoriesPageProps) {
                       </p>
                     )}
                   </div>
+                  <div className="flex gap-1">
+                  {storyDraft ? (
+                    <>
+                      <Button variant="gold" size="sm" loading={savingStory} onClick={handleSaveStoryEdit}>Save story</Button>
+                      <Button variant="ghost" size="sm" onClick={() => setStoryDraft(null)}>Cancel</Button>
+                    </>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setStoryDraft({ title: activeStory.title, content: activeStory.content })}
+                      aria-label={`Edit story ${activeStory.title}`}
+                    >
+                      ✎
+                    </Button>
+                  )}
                   <Button
                     variant="ghost"
                     size="sm"
@@ -313,11 +363,22 @@ export default function StoriesPage({ params }: StoriesPageProps) {
                   >
                     🗑
                   </Button>
+                  </div>
                 </div>
                 <div className="p-4 max-h-[60vh] overflow-y-auto">
-                  <div className="text-gray-300 text-sm leading-relaxed whitespace-pre-wrap font-serif">
-                    {activeStory.content}
-                  </div>
+                  {storyDraft ? (
+                    <textarea
+                      aria-label="Story text"
+                      rows={18}
+                      className="w-full bg-[#0a0a0f] border border-[#c9a84c]/30 text-gray-200 rounded p-3 text-sm leading-relaxed font-serif"
+                      value={storyDraft.content}
+                      onChange={e => setStoryDraft(d => (d ? { ...d, content: e.target.value } : d))}
+                    />
+                  ) : (
+                    <div className="text-gray-300 text-sm leading-relaxed whitespace-pre-wrap font-serif">
+                      {activeStory.content}
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -341,7 +402,7 @@ export default function StoriesPage({ params }: StoriesPageProps) {
                     <Card key={story.id} className="p-3">
                       <div className="flex items-center justify-between">
                         <button
-                          onClick={() => setActiveStory(story)}
+                          onClick={() => { setActiveStory(story); setStoryDraft(null); }}
                           className="text-left flex-1"
                         >
                           <div className="flex items-center gap-2">

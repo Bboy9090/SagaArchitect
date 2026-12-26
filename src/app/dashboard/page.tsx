@@ -21,7 +21,8 @@ import {
 
 // Storage mode helper & client
 import { getStorageMode, setStorageMode, isDbMode } from '@/lib/storage-mode';
-import { dbGetProjects, dbCreateProject, dbDeleteProject, dbGetCharacters, dbSaveCharacter } from '@/lib/db-client';
+import { dbGetProjects, dbCreateProject, dbDeleteProject, dbGetCharacters, dbSaveCharacter, dbSaveCanonEntries } from '@/lib/db-client';
+import { cloudDemoCopy } from '@/lib/demo-cloud';
 import { PhoenixBrand } from '@/components/brand/PhoenixBrand';
 import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
@@ -53,6 +54,7 @@ export default function DashboardPage() {
   } | null>(null);
   const [migrationError, setMigrationError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [demoError, setDemoError] = useState('');
 
   const { universes, counts, mounted } = state;
 
@@ -133,17 +135,31 @@ export default function DashboardPage() {
   const handleLoadDemo = async () => {
     setLoadingDemo(true);
     if (isDbMode()) {
+      // Cloud: create a new project (server id) and copy the whole demo canon into it.
+      setDemoError('');
+      let projectId: string | null = null;
       try {
-        await dbCreateProject(demoUniverse);
-        for (const char of demoCharacters) {
-          await dbSaveCharacter(DEMO_UNIVERSE_ID, char);
-        }
+        const copyIds = () => crypto.randomUUID();
+        const source = { universe: demoUniverse, factions: demoFactions, characters: demoCharacters, locations: demoLocations, timeline: demoTimeline, arcs: demoArcs, lore: demoLoreRules };
+        const project = await dbCreateProject(cloudDemoCopy(source, 'pending', copyIds).project);
+        projectId = project.id;
+        const demo = cloudDemoCopy(source, project.id, copyIds);
+        await dbSaveCanonEntries(project.id, 'factions', demo.factions);
+        for (const char of demo.characters) await dbSaveCharacter(project.id, char);
+        await dbSaveCanonEntries(project.id, 'locations', demo.locations);
+        await dbSaveCanonEntries(project.id, 'timeline', demo.timeline);
+        await dbSaveCanonEntries(project.id, 'arcs', demo.arcs);
+        await dbSaveCanonEntries(project.id, 'lore', demo.lore);
+        router.push(`/universe/${project.id}`);
       } catch (err) {
-        console.error(err);
+        const reason = err instanceof Error && err.message ? err.message : 'unknown error';
+        setDemoError(projectId
+          ? `The demo was only partly loaded (${reason}). The incomplete demo project is listed below; you can delete it.`
+          : `The demo could not be loaded: ${reason}. Nothing was created.`);
+        refreshDashboardData();
+      } finally {
+        setLoadingDemo(false);
       }
-      refreshDashboardData();
-      setLoadingDemo(false);
-      router.push(`/universe/${DEMO_UNIVERSE_ID}`);
     } else {
       setTimeout(() => {
         saveUniverse(demoUniverse);
@@ -273,6 +289,7 @@ export default function DashboardPage() {
     <Navigation>
       <div className="min-h-screen">
         {loadError && <LoadErrorBanner message={loadError} />}
+        {demoError && <div role="alert" data-testid="demo-error" className="mx-6 mt-4 rounded-xl border border-rose-400/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-100"><b>Demo:</b> {demoError}</div>}
         {/* Legacy Storage Migration Banner */}
         {legacyStats && migrationStep === 'idle' && (
           <div className="bg-gradient-to-r from-[#1a1505] via-[#2a220a] to-[#1a1505] border-b border-[#c9a84c]/30 px-8 py-4">
