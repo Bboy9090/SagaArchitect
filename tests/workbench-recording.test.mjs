@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkedRecording, detectRecordingMime, pickRecorderMime, assertAudioCoverage } from '../src/lib/workbench/recording.ts';
+import { checkedRecording, detectRecordingMime, pickRecorderMime, assertAudioCoverage, repairReservedWebmDuration } from '../src/lib/workbench/recording.ts';
 
 // Header fixtures only; real encoded/playable files are exercised in e2e.
 const webmHeader = Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0x87, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]);
@@ -140,4 +140,28 @@ test('decoded audio coverage rejects truncated, excessive, zero and non-finite d
   assert.throws(() => assertAudioCoverage(3.7135, 4.015), /audio duration/);
   assert.throws(() => assertAudioCoverage(4.5, 4.015), /audio duration/);
   for (const invalid of [0, NaN, Infinity, -1]) assert.throws(() => assertAudioCoverage(invalid, 4), /audio duration/);
+});
+
+// Deliberately constructed streaming-header fixture, not playable media.
+// This detects the structural regression without relying on the same rewriter.
+test('reserved WebM duration update preserves unknown-size segment and every cluster byte', async () => {
+  const scale = [0x2a,0xd7,0xb1,0x83,0x0f,0x42,0x40];
+  const duration = [0x44,0x89,0x88,0,0,0,0,0,0,0,0];
+  const unknown = [0x01,0xff,0xff,0xff,0xff,0xff,0xff,0xff];
+  const clusters = [0x1f,0x43,0xb6,0x75,...unknown,0xe7,0x81,0,0x1f,0x43,0xb6,0x75,...unknown,0xe7,0x81,1];
+  const info = [0x15,0x49,0xa9,0x66,0x80 | (scale.length+duration.length),...scale,...duration];
+  const raw = Uint8Array.from([...webmHeader,0x18,0x53,0x80,0x67,...unknown,...info,...clusters]);
+  const field=webmHeader.length+4+unknown.length+5+scale.length+3;
+  const result = await repairReservedWebmDuration(new Blob([raw]), 12345);
+  assert.ok(result);
+  const actual = new Uint8Array(await result.arrayBuffer());
+  const expected=raw.slice();
+  new DataView(expected.buffer).setFloat64(field,12345);
+  assert.deepEqual(actual,expected);
+  assert.equal(result.type,'video/webm');
+  assert.equal(await repairReservedWebmDuration(result,12345),null,'nonzero duration is not overwritten');
+  assert.equal(await repairReservedWebmDuration(new Blob([webmHeader]),12345),null,'no invented duration field');
+  const crcInfo = [0x15,0x49,0xa9,0x66,0x80|(scale.length+duration.length+6),...scale,...duration,0xbf,0x84,0,0,0,0];
+  assert.equal(await repairReservedWebmDuration(new Blob([Uint8Array.from([...webmHeader,0x18,0x53,0x80,0x67,...unknown,...crcInfo,...clusters])]),12345),null,'no mutation of CRC-bearing Info');
+  await assert.rejects(repairReservedWebmDuration(new Blob([raw]),NaN),/Invalid WebM duration/);
 });

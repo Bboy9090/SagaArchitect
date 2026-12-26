@@ -186,6 +186,73 @@ export async function checkedRecording(chunks: Blob[], recorderMime: string, bas
   return { blob: new Blob([raw], { type: mime }), mime, filename: `${basename}.${extension}` };
 }
 
+/**
+ * Firefox's streaming WebM already reserves an eight-byte Duration field.
+ * Updating that float in place avoids reserializing unknown-size Clusters:
+ * generic duration repair can wrap all later clusters inside the first one.
+ * Only use this path for a structurally bounded Info with an explicit scale
+ * and an existing zero Duration. Leave other muxer shapes to the prior path.
+ */
+export async function repairReservedWebmDuration(blob: Blob, durationMs: number): Promise<Blob | null> {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) throw new Error('Invalid WebM duration.');
+  const bytes = new Uint8Array(await blob.slice(0, 65536).arrayBuffer());
+  const element = (offset: number, limit: number) => {
+    const id = vint(bytes, offset, true);
+    if (!id) return null;
+    const sizeOffset = offset + id[1];
+    const first = bytes[sizeOffset];
+    if (!first) return null;
+    let width = 1, marker = 128;
+    while (!(first & marker)) { width++; marker >>= 1; }
+    const data = sizeOffset + width;
+    if (width > 8 || data > limit) return null;
+    const unknown = (first & (marker - 1)) === marker - 1 &&
+      bytes.subarray(sizeOffset + 1, data).every(value => value === 255);
+    if (unknown) return { id: id[0], data, end: limit, unknown };
+    const size = vint(bytes, sizeOffset);
+    if (!size || data + size[0] > limit) return null;
+    return { id: id[0], data, end: data + size[0], unknown };
+  };
+  const header = element(0, bytes.length);
+  if (!header || header.id !== 0x1a45dfa3 || header.unknown) return null;
+  const segment = element(header.end, bytes.length);
+  if (!segment || segment.id !== 0x18538067 || !segment.unknown) return null;
+  let info: ReturnType<typeof element> = null;
+  for (let p = segment.data; p < segment.end;) {
+    const child = element(p, segment.end);
+    if (!child || child.unknown) return null;
+    if (child.id === 0x1549a966) { info = child; break; }
+    if (child.id === 0x1f43b675) return null;
+    p = child.end;
+  }
+  if (!info) return null;
+  const view = new DataView(bytes.buffer);
+  let scale: number | undefined;
+  let durationOffset: number | undefined;
+  for (let p = info.data; p < info.end;) {
+    const child = element(p, info.end);
+    if (!child || child.unknown || child.id === 0xbf) return null; // do not invalidate CRC-32
+    const length = child.end - child.data;
+    if (child.id === 0x2ad7b1) {
+      if (scale !== undefined || length < 1 || length > 6) return null;
+      scale = 0;
+      for (let i = child.data; i < child.end; i++) scale = scale * 256 + bytes[i];
+    } else if (child.id === 0x4489) {
+      if (durationOffset !== undefined || length !== 8 || view.getFloat64(child.data) !== 0) return null;
+      durationOffset = child.data;
+    }
+    p = child.end;
+  }
+  if (!scale || durationOffset === undefined) return null;
+  const durationTicks = durationMs * 1000000 / scale;
+  if (!Number.isFinite(durationTicks) || durationTicks <= 0) return null;
+  const replacement = new Uint8Array(8);
+  new DataView(replacement.buffer).setFloat64(0, durationTicks);
+  // Byte-for-byte identical beyond the reserved field, including all cluster
+  // sizes, timestamps, encoded media, metadata offsets and actual packet data.
+  return new Blob([blob.slice(0, durationOffset), replacement, blob.slice(durationOffset + 8)], { type: 'video/webm' });
+}
+
 type WebmRepair = (blob: Blob, durationMs: number) => Promise<Blob>;
 export interface RecordingResult {
   blob: Blob;
@@ -248,7 +315,9 @@ export function startRecording(canvas: HTMLCanvasElement, audioTracks: MediaStre
     cleanup();
     try {
       const checked = await checkedRecording(chunks, rec.mimeType, basename);
-      const blob = checked.mime === 'video/webm' ? await repairWebm(checked.blob, elapsedMs) : checked.blob;
+      const blob = checked.mime === 'video/webm'
+        ? (await repairReservedWebmDuration(checked.blob, elapsedMs) ?? await repairWebm(checked.blob, elapsedMs))
+        : checked.blob;
       if (!blob.size || await detectRecordingMime(blob) !== checked.mime) throw new Error('Video finalization produced an invalid container.');
       const typed = new Blob([blob], { type: checked.mime });
       const duration = await verifyRecordedMedia(typed, verification.signal);
