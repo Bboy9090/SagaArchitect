@@ -24,11 +24,11 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
   const [move, setMove] = useState(0.8);
   const [push, setPush] = useState(1.06);
   const [autoTiming, setAutoTiming] = useState(true);
-  const [aspect, setAspect] = useState<'16:9' | '9:16' | '1:1'>('16:9');
+  const [aspect, setAspect] = useState<'16:9' | '16:9-hd' | '9:16' | '1:1'>('16:9');
   const [status, setStatus] = useState('Build a page in the Picture tab, then press “Send to Motion”.');
   const [output, setOutput] = useState<{ url: string; size: number; duration: number; filename: string; blob: Blob } | null>(null);
 
-  const dims = useMemo(() => (aspect === '16:9' ? [OUT_W, OUT_H] : aspect === '9:16' ? [720, 1280] : [1080, 1080]), [aspect]);
+  const dims = useMemo(() => (aspect === '16:9' ? [OUT_W, OUT_H] : aspect === '16:9-hd' ? [1920, 1080] : aspect === '9:16' ? [720, 1280] : [1080, 1080]), [aspect]);
 
   const keys = useMemo(() => {
     if (!source) return [];
@@ -112,7 +112,7 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
     if (!c || recordingRef.current) return;
     try {
       drawAt(0);
-      const session = startRecording(c, [], 6_000_000, 'motion-comic', (blob, ms) => fixWebmDuration(blob, ms, { logger: false }));
+      const session = startRecording(c, [], dims[0] === 1920 ? 10_000_000 : 6_000_000, 'motion-comic', (blob, ms) => fixWebmDuration(blob, ms, { logger: false }));
       recordingRef.current = session;
       setRecording(true);
       setStatus('Recording in real time — keep this tab visible…');
@@ -163,6 +163,7 @@ export function MotionPanel({ source, active = true, onSendToVideo }: { active?:
           <label className={label} htmlFor="mo-aspect">Output</label>
           <select id="mo-aspect" className="w-full rounded-lg bg-white/5 p-2 text-xs text-white" value={aspect} onChange={e => setAspect(e.target.value as typeof aspect)} disabled={playing || recording}>
             <option value="16:9">Landscape 1280×720</option>
+            <option value="16:9-hd">Landscape 1920×1080</option>
             <option value="9:16">Vertical 720×1280 (Shorts/Reels)</option>
             <option value="1:1">Square 1080×1080</option>
           </select>

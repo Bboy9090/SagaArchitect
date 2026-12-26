@@ -28,6 +28,19 @@ test('MP4 fallback and unavailable recorder are negotiated rather than assumed',
     else globalThis.MediaRecorder = previous;
   }
 });
+test('MP4 fallback prefers native AVC/AAC when advertised, retaining generic MP4 otherwise', () => {
+  const previous = globalThis.MediaRecorder;
+  try {
+    globalThis.MediaRecorder = { isTypeSupported: value => value.startsWith('video/mp4') };
+    assert.equal(pickRecorderMime(false), 'video/mp4;codecs=avc1');
+    assert.equal(pickRecorderMime(true), 'video/mp4;codecs=avc1,mp4a.40.2');
+    globalThis.MediaRecorder = { isTypeSupported: value => value === 'video/webm' || value.startsWith('video/mp4') };
+    assert.equal(pickRecorderMime(true), 'video/webm');
+  } finally {
+    if (previous === undefined) delete globalThis.MediaRecorder;
+    else globalThis.MediaRecorder = previous;
+  }
+});
 test('empty, corrupt, mismatched, non-WebM EBML and non-MP4 ISO media are refused', async () => {
   await assert.rejects(checkedRecording([], 'video/mp4', 'motion'), /no data/);
   await assert.rejects(checkedRecording([new Blob(['garbage'])], 'video/mp4', 'motion'), /invalid video container/);

@@ -107,3 +107,59 @@ VP9/Opus, not H.264/AAC. Safari, Firefox, QuickTime, VLC and mobile compatibilit
 are unverified. Recorder capture requests 30 fps in real time; it does not
 guarantee constant frame rate. 1920×1080 at 24 fps CFR is not implemented or
 qualified by this correction. Existing timeline and aspect options are preserved.
+
+### Workbench next qualification wave — 2026-12-25 (local, unpublished)
+
+Prior exact candidate: `01d01cc4efdc3918345fecc398f5e011fff04008`.
+Kept the same isolated local review branch; remote `main` was still
+`4502837b72b827fca403cb8b90dba329ff8c7c54` and no corresponding remote review
+branch existed. No publishing, merge, deployment, paid provider operation or
+user project mutation was performed.
+
+**REAL — AUTOMATED TESTED:** Motion Comic and Video now offer selectable
+1920×1080 native canvas capture (720p remains default). Both editors preserve
+the prior recording safety checks. When negotiating MP4 fallback, native
+AVC/AAC is preferred if reported supported, but generic MP4 remains valid.
+Actual Chromium 1080p motion recording used H.264; edited recording used
+VP9/Opus, so the native MP4 fallback is NOT a universal H.264/AAC guarantee.
+
+**REAL — AUTOMATED TESTED:** `scripts/normalize-workbench-export.mjs` is a
+local FFmpeg/FFprobe master conversion path, separate from the browser app.
+It verifies every decoded frame timestamp, 24 fps CFR, full-HD raster,
+H.264 video, AAC if source audio exists, duration and SHA-256. It rejects
+malformed sources and existing destinations without replacing any file.
+See `docs/WORKBENCH_EXPORT_MASTER.md`. The offline conversion resamples the
+recorded frames (may repeat/drop frames) and can upscale/letterbox; it cannot
+recover missing detail or missed animation frames. No loudness normalization.
+
+Checks on local Linux executor (Node 24.24.0, Chromium 158.0.8127.0,
+Firefox 153.0, FFmpeg/FFprobe 7.1.6):
+- `npm run test:release-foundation`: 37/37 PASS;
+  `node --test tests/creator-workbench.test.mjs`: 17/17 PASS.
+- `node --test tests/workbench-master.test.mjs`: 2/2 PASS, with real
+  VFR portrait/audio fixture, measured frame timing and source pixels,
+  audible synthetic tone, silent video, malformed input and overwrite rejection.
+- Workbench E2E: Chromium default 720p WebM 35/35; Chromium forced MP4 native
+  1920×1080 35/35; Firefox native 720p WebM 35/35. Actual bytes, MIME,
+  dimensions, duration, midpoint seek and cancellation checked.
+- Master playback E2E: both native 1080p source-derived masters decoded and
+  midpoint sought in both Chromium and Firefox (4/4 file/browser pairs).
+- TypeScript, ESLint, ZIES and source-only product identity checks passed.
+- Playwright WebKit downloaded but launch blocked by missing `libgtk-4.so.1`
+  and `libgraphene-1.0.so.0`. Safari/QuickTime/mobile not qualified.
+
+Synthetic native capture and actual master artifacts (not shipped builds):
+
+| Artifact | Codec | Duration | SHA-256 |
+|---|---|---:|---|
+| Motion native 1080p MP4 | H.264 (browser variable frame timing) | 10.307033 s | 890128187757981b0b80757fd9286a2d9c818385617ba78d0db05a9b050a2cb8 |
+| Edit native 1080p MP4 | VP9/Opus (browser variable frame timing) | 3.480833 s | 8ebd6e0c1dd7f575f23ef1ab8d40adeb9143fb6d6409d1da5e20ed6743932942 |
+| Motion local master MP4 | H.264, 248 frames @ 24 CFR | 10.333333 s | bdce2ae3c9aae74e198c03651c80819e71b78821d0e5c29d044e391d14b2cf89 |
+| Edit local master MP4 | H.264/AAC, 84 frames @ 24 CFR | 3.500000 s | 91b2acc47da6754303b0570d1c45da3df961272390a1c125c18717c559561fc4 |
+
+Remaining: real-time browser capture is not guaranteed to generate a new
+frame 24 times/s; the tested native Motion average was approximately 16.76 fps
+while its offline master is precisely spaced at 24 fps. This concurrent
+headless run is not a device performance benchmark. Full-HD WebM browser
+capture, native Safari/QuickTime/mobile playback and deployment remain
+unqualified; no claim of release readiness.

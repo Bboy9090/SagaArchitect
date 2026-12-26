@@ -32,6 +32,8 @@ await ctx.addCookies([{ name: 'next-auth.session-token', value: token, domain: h
 await ctx.addInitScript(([key, p]) => { if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify([p])); }, ['phoenix_projects', project]);
 // Force negotiation into MP4 without mocking the encoder or encoded bytes.
 const forceMp4 = process.env.WORKBENCH_FORCE_MP4 === '1';
+const fullHD = process.env.WORKBENCH_FULL_HD === '1';
+const width = fullHD ? 1920 : 1280, height = fullHD ? 1080 : 720;
 if (forceMp4) await ctx.addInitScript(() => {
   const native = MediaRecorder.isTypeSupported.bind(MediaRecorder);
   MediaRecorder.isTypeSupported = mime => !mime.startsWith('video/webm') && native(mime);
@@ -176,7 +178,7 @@ async function checkDownload(download, stem, section, timelineSeconds, withAudio
   const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', dest], { encoding: 'utf8' }));
   const format = probe.format.format_name;
   const video = probe.streams.find(s => s.codec_type === 'video');
-  ok(stem + ' independently probes container and streams', (ext === '.mp4' ? format.includes('mp4') : format.includes('webm')) && video?.width === 1280 && video?.height === 720 && (!withAudio || probe.streams.some(s => s.codec_type === 'audio')), format);
+  ok(stem + ' independently probes container and streams', (ext === '.mp4' ? format.includes('mp4') : format.includes('webm')) && video?.width === width && video?.height === height && (!withAudio || probe.streams.some(s => s.codec_type === 'audio')), format);
   ok(stem + ' encoded duration agrees with timeline', Math.abs(Number(probe.format.duration) - timelineSeconds) < 1, probe.format.duration);
   const media = await page.locator(`section:has([data-testid=${section}-canvas]) a:has-text("Download video")`).evaluate(async a => {
     const mime = window.workbenchBlobTypes.get(a.href);
@@ -190,13 +192,15 @@ async function checkDownload(download, stem, section, timelineSeconds, withAudio
     v.src = a.href;
     try { return await read; } finally { v.removeAttribute('src'); v.load(); }
   });
-  ok(stem + ' Blob MIME and seek agree', media.mime === mime && Number.isFinite(media.duration) && Math.abs(media.time - media.duration / 2) < 0.1 && media.width === 1280, JSON.stringify(media));
+  ok(stem + ' Blob MIME and seek agree', media.mime === mime && Number.isFinite(media.duration) && Math.abs(media.time - media.duration / 2) < 0.1 && media.width === width, JSON.stringify(media));
 }
 
 // Send to Motion: render a short motion comic.
 await page.click('button:has-text("Send to Motion")');
 await waitStatus(/Loaded page 400×300 with 4 panels/, 'motion-status');
 ok('page + panels handed to Motion', true);
+if (fullHD) await page.selectOption('#mo-aspect', '16:9-hd');
+ok('motion canvas matches selected native resolution', await page.locator('[data-testid=motion-canvas]').getAttribute('width') === String(width) && await page.locator('[data-testid=motion-canvas]').getAttribute('height') === String(height));
 await page.locator('#mo-hold').fill('0.5');
 await page.locator('#mo-move').fill('0.3');
 await page.click('button:has-text("Export video") >> nth=0');
@@ -209,6 +213,8 @@ await checkDownload(mdl, 'motion-comic', 'motion', motionSeconds);
 // Send to Video, add a still, trim, title, export.
 await page.click('button:has-text("Send to Video")');
 await waitStatus(/Added Motion comic/, 'video-status');
+if (fullHD) await page.selectOption('#video-resolution', '1080');
+ok('video canvas matches selected native resolution', await page.locator('[data-testid=video-canvas]').getAttribute('width') === String(width) && await page.locator('[data-testid=video-canvas]').getAttribute('height') === String(height));
 await page.locator('section:has([data-testid=video-canvas]) label:has-text("Add clips") input').setInputFiles(photo);
 await waitStatus(/Added synthetic-photo\.png \(3\.0 s\)/, 'video-status');
 await page.fill('[aria-label="Duration for synthetic-photo.png"]', '1.5');
@@ -236,5 +242,5 @@ ok('trading card template sets 750×1050 canvas', await page.isVisible('text=Can
 await page.screenshot({ path: path.join(OUT, 'workbench-card.png') });
 
 ok('no uncaught page errors', errors.length === 0, errors.join(' | '));
-console.log(`browser: ${engine} ${browser.version()} · forced MP4: ${forceMp4}`);
+console.log(`browser: ${engine} ${browser.version()} · forced MP4: ${forceMp4} · resolution: ${width}×${height}`);
 await browser.close();

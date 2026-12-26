@@ -18,8 +18,6 @@ import fixWebmDuration from 'fix-webm-duration';
 import type { RenderedClip } from './MotionPanel';
 import { startRecording, type RecordingSession } from '@/lib/workbench/recording';
 
-const W = 1280, H = 720;
-
 interface MediaClip extends SequenceClip { kind: 'video' | 'image'; url: string; owned: boolean; }
 
 export function VideoPanel({ incoming, active = true }: { active?: boolean; incoming: RenderedClip | null }) {
@@ -36,6 +34,9 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [fullHD, setFullHD] = useState(false);
+  const W = fullHD ? 1920 : 1280, H = fullHD ? 1080 : 720;
+  const scale = H / 720;
   const [status, setStatus] = useState('Add video clips or images, trim them, add titles, then export.');
   const [output, setOutput] = useState<{ url: string; size: number; filename: string } | null>(null);
   const total = sequenceDuration(clips);
@@ -107,14 +108,14 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
       }
     }
     for (const o of activeTitles(titles, t)) {
-      ctx.font = `400 72px ${FONT_DISPLAY}`;
+      ctx.font = `400 ${72 * scale}px ${FONT_DISPLAY}`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      const y = o.position === 'top' ? 90 : o.position === 'center' ? H / 2 : H - 90;
-      ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.lineJoin = 'round';
+      const y = o.position === 'top' ? 90 * scale : o.position === 'center' ? H / 2 : H - 90 * scale;
+      ctx.lineWidth = 8 * scale; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.lineJoin = 'round';
       ctx.strokeText(o.text, W / 2, y);
       ctx.fillStyle = '#ffffff'; ctx.fillText(o.text, W / 2, y);
     }
-  }, [clips, titles]);
+  }, [clips, titles, W, H, scale]);
 
   const seekTo = useCallback(async (t: number) => {
     const at = locate(clips, t);
@@ -195,7 +196,7 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
     try {
       const a = ensureAudio();
       drawFrame(0);
-      const session = startRecording(c, a.dest.stream.getAudioTracks(), 8_000_000, 'workbench-edit', (blob, ms) => fixWebmDuration(blob, ms, { logger: false }));
+      const session = startRecording(c, a.dest.stream.getAudioTracks(), fullHD ? 12_000_000 : 8_000_000, 'workbench-edit', (blob, ms) => fixWebmDuration(blob, ms, { logger: false }));
       recordingRef.current = session;
       setRecording(true);
       setStatus('Recording in real time — keep this tab visible…');
@@ -275,6 +276,12 @@ export function VideoPanel({ incoming, active = true }: { active?: boolean; inco
         <p role="status" aria-live="polite" data-testid="video-status" className="text-xs text-slate-400">{status}</p>
       </section>
       <aside className="space-y-3 rounded-2xl border border-white/10 bg-[#0b1020] p-3">
+        <label className="block text-xs font-bold text-slate-300" htmlFor="video-resolution">Output resolution</label>
+        <select id="video-resolution" className="w-full rounded-lg border border-white/10 bg-[#0b1020] p-2 text-xs text-white" value={fullHD ? '1080' : '720'} disabled={busy} onChange={e => setFullHD(e.target.value === '1080')}>
+          <option value="720">1280×720</option>
+          <option value="1080">1920×1080</option>
+        </select>
+        <p className="text-[11px] text-slate-500">Real-time browser recording; constant frame rate is not guaranteed.</p>
         <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Clips ({clips.length})</p>
         <div className="max-h-72 space-y-2 overflow-auto">
           {clips.map((c, i) => (
