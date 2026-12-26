@@ -11,6 +11,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import type { LoreRule, CanonStatus, LoreConflictEntry, Character, Faction, TimelineEvent } from '@/lib/types';
 import { useCanonSection } from '@/lib/use-canon-section';
 import { LoadErrorBanner } from '@/components/ui/LoadErrorBanner';
+import { mergeEdit } from '@/lib/merge-edit';
 
 interface LorePageProps {
   params: Promise<{ id: string }>;
@@ -236,7 +237,7 @@ export default function LorePage({ params }: LorePageProps) {
       canon_status: form.canon_status,
     };
     const saved = editing
-      ? await update({ ...editing, ...fields })
+      ? await update(mergeEdit(editing, fields))
       : await add({ id: crypto.randomUUID(), universe_id: id, ...fields });
     if (!saved) return;
     closeForm();

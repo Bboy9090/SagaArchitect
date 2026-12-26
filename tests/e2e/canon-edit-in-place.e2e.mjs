@@ -92,6 +92,7 @@ await page.getByText('The Long Burn').hover();
 await page.getByRole('button', { name: 'Edit timeline event The Long Burn' }).click();
 await page.getByRole('textbox').first().fill('The Long Burn (revised)');
 await page.getByRole('button', { name: /Save/ }).last().click();
+await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 30000 });
 await page.waitForSelector('text=The Long Burn (revised)', { timeout: 30000 });
 ok('cloud timeline edit: same row updated', sql(`select count(*) from timeline_events where project_id='${P}'`) === '1' && sql(`select title from timeline_events where project_id='${P}'`) === 'The Long Burn (revised)');
 await page.close();
@@ -104,6 +105,7 @@ const arcTitle = page.locator('input').first();
 ok('cloud arc edit: form prefilled with the arc', (await arcTitle.inputValue()) === 'Sister Search');
 await arcTitle.fill('Sister Search, Part Two');
 await page.getByRole('button', { name: /Save/ }).last().click();
+await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 30000 });
 await page.waitForSelector('text=Sister Search, Part Two', { timeout: 30000 });
 ok('cloud arc edit: same row updated, type kept', sql(`select title||'|'||type from story_arcs where project_id='${P}'`) === 'Sister Search, Part Two|main');
 await page.close();
@@ -115,7 +117,11 @@ await page.getByRole('button', { name: 'Edit lore rule Ash never settles' }).cli
 ok('cloud lore edit: form prefilled', (await page.locator('input[placeholder="Name of this lore rule"]').inputValue()) === 'Ash never settles');
 await page.fill('textarea[placeholder="Detailed explanation of this rule..."]', 'Ash stays airborne for two days');
 await page.getByRole('button', { name: 'Save Rule' }).click();
-await page.waitForSelector('text=Ash stays airborne for two days', { timeout: 30000 });
+// The form closes only after the server confirmed the save.
+await page.waitForSelector('input[placeholder="Name of this lore rule"]', { state: 'detached', timeout: 30000 });
+// Descriptions show only when a rule is expanded; expand it and check the new text is displayed.
+await page.getByRole('button', { name: '▼ Read Rule' }).click();
+await page.waitForSelector('p:text("Ash stays airborne for two days")', { timeout: 30000 });
 ok('cloud lore edit: same row updated', sql(`select count(*)||'|'||max(description) from lore_rules where project_id='${P}'`) === '1|Ash stays airborne for two days');
 await page.close();
 

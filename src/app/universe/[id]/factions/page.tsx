@@ -13,6 +13,7 @@ import { useCanonSection } from '@/lib/use-canon-section';
 import { LoadErrorBanner } from '@/components/ui/LoadErrorBanner';
 import { GenerationErrorBanner, generationErrorMessage } from '@/components/ui/GenerationErrorBanner';
 import { requestGeneration, pickArray } from '@/lib/generation-client';
+import { mergeEdit } from '@/lib/merge-edit';
 
 interface FactionsPageProps {
   params: Promise<{ id: string }>;
@@ -36,7 +37,7 @@ export default function FactionsPage({ params }: FactionsPageProps) {
   // Edit in place: form output is merged over the original so fields the form does not show are kept.
   const handleEditSave = async (data: Omit<Faction, 'id'>) => {
     if (!editing) return;
-    if (await update({ ...editing, ...data, id: editing.id })) setEditing(null);
+    if (await update(mergeEdit(editing, data))) setEditing(null);
   };
 
   const handleGenerate = async () => {

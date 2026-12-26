@@ -1,4 +1,4 @@
-import type { Universe as Project, Character, Scene, StoryboardPanel, WritingDocument, WritingDocumentRevision, Faction, Location, TimelineEvent, StoryArc, LoreRule } from './types';
+import type { Universe as Project, Character, Scene, StoryboardPanel, WritingDocument, WritingDocumentRevision, Faction, Location, TimelineEvent, StoryArc, LoreRule, GeneratedStory } from './types';
 import type { PhoenixMediaDocument, PhoenixMediaDocumentKind } from './media-composition';
 import type { ProjectCanon } from './canon-db-mapping';
 import type { PhoenixStudioDocument, PhoenixStudioDocumentEnvelope, PhoenixStudioDocumentKind } from './studio-document';
@@ -150,6 +150,21 @@ export async function dbSaveCanonEntries<K extends CanonSection>(projectId: stri
     }
   }
   return saved;
+}
+
+// GENERATED STORIES (AI draft generator). Loads throw on failure; saves report the server's reason.
+export async function dbGetStories(projectId: string): Promise<GeneratedStory[]> {
+  return loadList<GeneratedStory>(`/api/db/projects/${encodeURIComponent(projectId)}/stories`, 'saved stories');
+}
+
+export async function dbSaveStory(projectId: string, story: GeneratedStory): Promise<GeneratedStory> {
+  return canonWrite<GeneratedStory>(`/api/db/projects/${encodeURIComponent(projectId)}/stories`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(story),
+  }, 'save the story');
+}
+
+export async function dbDeleteStory(projectId: string, storyId: string): Promise<void> {
+  await canonWrite<unknown>(`/api/db/projects/${encodeURIComponent(projectId)}/stories/${encodeURIComponent(storyId)}`, { method: 'DELETE' }, 'delete the story');
 }
 
 // SCENES

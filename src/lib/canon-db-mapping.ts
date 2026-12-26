@@ -2,8 +2,8 @@
  * Map project canon rows (Drizzle camelCase) to the app's canon types (snake_case).
  * Pure: no I/O. Missing optional text becomes '' (empty, never invented); arrays default to [].
  */
-import type { characters, factions, locations, loreRules, storyArcs, timelineEvents } from '../db/schema';
-import type { ArcType, CanonStatus, Character, CharacterStatus, Faction, Location, LoreRule, StoryArc, TimelineEvent } from './types';
+import type { characters, factions, generatedStories, locations, loreRules, storyArcs, timelineEvents } from '../db/schema';
+import type { ArcType, CanonStatus, Character, CharacterStatus, Faction, GeneratedStory, Location, LoreRule, StoryArc, StoryFormat, TimelineEvent } from './types';
 
 type Row<T extends { $inferSelect: unknown }> = T['$inferSelect'];
 const t = (v: string | null | undefined) => v ?? '';
@@ -95,4 +95,21 @@ export function canonEntryToRow(kind: CanonKind, e: Input, opts: { existingArcTy
     case 'lore':
       return { title: req(e.title, 'title'), category: str(e.category, 100), description: str(e.description), appliesTo: refs(e.applies_to, 'applies_to'), canonStatus: status(e.canon_status) };
   }
+}
+
+/* ---------- Generated stories (AI draft generator) ---------- */
+
+export const STORY_FORMATS: readonly StoryFormat[] = ['opening_chapter', 'short_story', 'scene', 'book_outline', 'children_book'];
+
+export function mapGeneratedStory(r: Row<typeof generatedStories>): GeneratedStory {
+  return { id: r.id, universe_id: r.projectId, title: r.title, format: r.format as StoryFormat, content: r.content, featured_characters: r.featuredCharacters ?? [], featured_factions: r.featuredFactions ?? [], featured_locations: r.featuredLocations ?? [], created_at: r.createdAt.toISOString() };
+}
+
+/** Columns for a generated story. Content must be real text; references kept as written. */
+export function generatedStoryToRow(e: Input): Record<string, unknown> {
+  const format = typeof e.format === 'string' ? e.format : '';
+  if (!(STORY_FORMATS as readonly string[]).includes(format)) throw new CanonEntryError(`format must be one of ${STORY_FORMATS.join(', ')}`);
+  const content = typeof e.content === 'string' ? e.content : '';
+  if (!content.trim()) throw new CanonEntryError('content is required');
+  return { title: req(e.title, 'title'), format, content: content.slice(0, 2_000_000), featuredCharacters: refs(e.featured_characters, 'featured_characters'), featuredFactions: refs(e.featured_factions, 'featured_factions'), featuredLocations: refs(e.featured_locations, 'featured_locations') };
 }
