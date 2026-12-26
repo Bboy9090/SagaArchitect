@@ -115,7 +115,11 @@ await page.getByRole('button', { name: 'Edit lore rule Ash never settles' }).cli
 ok('cloud lore edit: form prefilled', (await page.locator('input[placeholder="Name of this lore rule"]').inputValue()) === 'Ash never settles');
 await page.fill('textarea[placeholder="Detailed explanation of this rule..."]', 'Ash stays airborne for two days');
 await page.getByRole('button', { name: 'Save Rule' }).click();
-await page.waitForSelector('text=Ash stays airborne for two days', { timeout: 30000 });
+// The form closes only after the server confirmed the save.
+await page.waitForSelector('input[placeholder="Name of this lore rule"]', { state: 'detached', timeout: 30000 });
+// Descriptions show only when a rule is expanded; expand it and check the new text is displayed.
+await page.getByRole('button', { name: '▼ Read Rule' }).click();
+await page.waitForSelector('p:text("Ash stays airborne for two days")', { timeout: 30000 });
 ok('cloud lore edit: same row updated', sql(`select count(*)||'|'||max(description) from lore_rules where project_id='${P}'`) === '1|Ash stays airborne for two days');
 await page.close();
 
