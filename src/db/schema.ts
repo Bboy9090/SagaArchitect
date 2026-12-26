@@ -77,8 +77,10 @@ export const factions = pgTable('factions', {
   ideology: text('ideology'),
   leader: varchar('leader', { length: 255 }),
   resources: text('resources'),
-  allies: uuid('allies').array().default(sql`ARRAY[]::uuid[]`).notNull(),
-  enemies: uuid('enemies').array().default(sql`ARRAY[]::uuid[]`).notNull(),
+  // Names or ids of other canon entries (text: the app records references by name).
+  allies: text('allies').array().default(sql`ARRAY[]::text[]`).notNull(),
+  // Names or ids of other canon entries (text: the app records references by name).
+  enemies: text('enemies').array().default(sql`ARRAY[]::text[]`).notNull(),
   territory: text('territory'),
   internalConflict: text('internal_conflict'),
   objective: text('objective'),
@@ -132,9 +134,12 @@ export const timelineEvents = pgTable('timeline_events', {
   title: varchar('title', { length: 255 }).notNull(),
   eraMarker: varchar('era_marker', { length: 100 }),
   summary: text('summary'),
-  affectedCharacters: uuid('affected_characters').array().default(sql`ARRAY[]::uuid[]`).notNull(),
-  affectedFactions: uuid('affected_factions').array().default(sql`ARRAY[]::uuid[]`).notNull(),
-  affectedLocations: uuid('affected_locations').array().default(sql`ARRAY[]::uuid[]`).notNull(),
+  // Names or ids of other canon entries (text: the app records references by name).
+  affectedCharacters: text('affected_characters').array().default(sql`ARRAY[]::text[]`).notNull(),
+  // Names or ids of other canon entries (text: the app records references by name).
+  affectedFactions: text('affected_factions').array().default(sql`ARRAY[]::text[]`).notNull(),
+  // Names or ids of other canon entries (text: the app records references by name).
+  affectedLocations: text('affected_locations').array().default(sql`ARRAY[]::text[]`).notNull(),
   consequences: text('consequences'),
   hiddenTruths: text('hidden_truths'),
   canonStatus: varchar('canon_status', { length: 50 }).default('draft').notNull(),
@@ -151,8 +156,10 @@ export const storyArcs = pgTable('story_arcs', {
   summary: text('summary'),
   startPoint: text('start_point'),
   endPoint: text('end_point'),
-  involvedCharacters: uuid('involved_characters').array().default(sql`ARRAY[]::uuid[]`).notNull(),
-  involvedFactions: uuid('involved_factions').array().default(sql`ARRAY[]::uuid[]`).notNull(),
+  // Names or ids of other canon entries (text: the app records references by name).
+  involvedCharacters: text('involved_characters').array().default(sql`ARRAY[]::text[]`).notNull(),
+  // Names or ids of other canon entries (text: the app records references by name).
+  involvedFactions: text('involved_factions').array().default(sql`ARRAY[]::text[]`).notNull(),
   themes: text('themes').array().default(sql`ARRAY[]::text[]`).notNull(),
   turningPoints: text('turning_points').array().default(sql`ARRAY[]::text[]`).notNull(),
   canonStatus: varchar('canon_status', { length: 50 }).default('draft').notNull(),
@@ -167,7 +174,8 @@ export const loreRules = pgTable('lore_rules', {
   category: varchar('category', { length: 100 }),
   title: varchar('title', { length: 255 }).notNull(),
   description: text('description'),
-  appliesTo: uuid('applies_to').array().default(sql`ARRAY[]::uuid[]`).notNull(),
+  // Names or ids of other canon entries (text: the app records references by name).
+  appliesTo: text('applies_to').array().default(sql`ARRAY[]::text[]`).notNull(),
   canonStatus: varchar('canon_status', { length: 50 }).default('draft').notNull(),
   version: integer('version').default(1).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -180,9 +188,12 @@ export const generatedStories = pgTable('generated_stories', {
   title: varchar('title', { length: 255 }).notNull(),
   format: varchar('format', { length: 100 }).notNull(),
   content: text('content').notNull(),
-  featuredCharacters: uuid('featured_characters').array().default(sql`ARRAY[]::uuid[]`).notNull(),
-  featuredFactions: uuid('featured_factions').array().default(sql`ARRAY[]::uuid[]`).notNull(),
-  featuredLocations: uuid('featured_locations').array().default(sql`ARRAY[]::uuid[]`).notNull(),
+  // Names or ids of canon entries (text: generated stories record them by name).
+  featuredCharacters: text('featured_characters').array().default(sql`ARRAY[]::text[]`).notNull(),
+  // Names or ids of canon entries (text: generated stories record them by name).
+  featuredFactions: text('featured_factions').array().default(sql`ARRAY[]::text[]`).notNull(),
+  // Names or ids of canon entries (text: generated stories record them by name).
+  featuredLocations: text('featured_locations').array().default(sql`ARRAY[]::text[]`).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

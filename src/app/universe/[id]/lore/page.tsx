@@ -1,7 +1,6 @@
 'use client';
 
-import { useState, useEffect, use } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, useMemo, use } from 'react';
 import { Navigation } from '@/components/layout/Navigation';
 import { Header } from '@/components/layout/Header';
 import { LoreMemoryPanel } from '@/components/lore/LoreMemoryPanel';
@@ -9,10 +8,8 @@ import { LoreConflictItem } from '@/components/lore/LoreConflict';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Spinner } from '@/components/ui/Spinner';
-import { getLoreRules, saveLoreRule, deleteLoreRule, getCharacters, getFactions, getTimeline } from '@/lib/storage';
 import type { LoreRule, CanonStatus, LoreConflictEntry, Character, Faction, TimelineEvent } from '@/lib/types';
-import { resolveCanonAccess } from '@/lib/canon-access';
-import { CloudReadOnlyNotice } from '@/components/ui/CloudReadOnlyNotice';
+import { useCanonSection } from '@/lib/use-canon-section';
 import { LoadErrorBanner } from '@/components/ui/LoadErrorBanner';
 
 interface LorePageProps {
@@ -202,15 +199,12 @@ function detectConflicts(
 
 export default function LorePage({ params }: LorePageProps) {
   const { id } = use(params);
-  const router = useRouter();
-  const [cloudError, setCloudError] = useState('');
-  // Cloud projects: sections are shown read-only from the cloud canon.
-  const [readOnly, setReadOnly] = useState(false);
-  const [loreState, setLoreState] = useState<{
-    rules: LoreRule[];
-    conflicts: LoreConflictEntry[];
-    loading: boolean;
-  }>({ rules: [], conflicts: [], loading: true });
+  // Local projects: this browser. Cloud projects: the cloud database.
+  const { items: rules, canon, loading, loadError, actionError, add, remove } = useCanonSection(id, 'lore');
+  const conflicts = useMemo(
+    () => (canon ? detectConflicts(rules, canon.characters, canon.factions, canon.timeline) : []),
+    [rules, canon],
+  );
   const [showForm, setShowForm] = useState(false);
   const [activeTab, setActiveTab] = useState<'rules' | 'conflicts'>('rules');
 
@@ -218,29 +212,9 @@ export default function LorePage({ params }: LorePageProps) {
     title: '', category: 'World Rules', description: '', applies_to: '', canon_status: 'canon' as CanonStatus,
   });
 
-  const { rules, conflicts, loading } = loreState;
+  const handleDelete = (ruleId: string) => { void remove(ruleId); };
 
-  useEffect(() => {
-    void (async () => {
-      const access = await resolveCanonAccess(id);
-      if (access.kind === 'missing') { router.push('/dashboard'); return; }
-      if (access.kind === 'error') { setCloudError(access.message); setLoreState(prev => ({ ...prev, loading: false })); return; }
-      if (access.kind === 'cloud') { setReadOnly(true); setLoreState({ rules: access.canon.lore_rules, conflicts: detectConflicts(access.canon.lore_rules, access.canon.characters, access.canon.factions, access.canon.timeline), loading: false }); return; }
-      const loreRules = getLoreRules(id);
-      const chars = getCharacters(id);
-      const factions = getFactions(id);
-      const events = getTimeline(id);
-      const detectedConflicts = detectConflicts(loreRules, chars, factions, events);
-      setLoreState({ rules: loreRules, conflicts: detectedConflicts, loading: false });
-    })();
-  }, [id, router]);
-
-  const handleDelete = (ruleId: string) => {
-    deleteLoreRule(id, ruleId);
-    setLoreState(prev => ({ ...prev, rules: prev.rules.filter(r => r.id !== ruleId) }));
-  };
-
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!form.title.trim()) return;
     const rule: LoreRule = {
       id: crypto.randomUUID(),
@@ -251,8 +225,7 @@ export default function LorePage({ params }: LorePageProps) {
       applies_to: form.applies_to.split(',').map(s => s.trim()).filter(Boolean),
       canon_status: form.canon_status,
     };
-    saveLoreRule(rule);
-    setLoreState(prev => ({ ...prev, rules: [...prev.rules, rule] }));
+    if (!(await add(rule))) return;
     setShowForm(false);
     setForm({ title: '', category: 'World Rules', description: '', applies_to: '', canon_status: 'canon' });
   };
@@ -268,9 +241,9 @@ export default function LorePage({ params }: LorePageProps) {
   const inputClass = 'w-full bg-[#0a0a0f] border border-[#c9a84c]/30 text-white rounded px-3 py-2 text-sm focus:outline-none focus:border-[#c9a84c] placeholder-gray-600';
   const labelClass = 'block text-xs font-medium text-gray-400 mb-1';
 
-  if (cloudError) return (
+  if (loadError) return (
     <Navigation>
-      <LoadErrorBanner message={cloudError} />
+      <LoadErrorBanner message={loadError} />
     </Navigation>
   );
 
@@ -279,13 +252,13 @@ export default function LorePage({ params }: LorePageProps) {
       <Header
         title="Lore Memory"
         subtitle="Canon rules, consistency checks, and contradiction detection"
-        actions={readOnly ? undefined : (
+        actions={(
           <Button variant="gold" size="sm" onClick={() => setShowForm(true)}>
             + Add Lore Rule
           </Button>
         )}
       />
-      {readOnly && <CloudReadOnlyNotice section="Lore rules" />}
+      {actionError && <LoadErrorBanner message={actionError} />}
 
       <div className="px-6 py-6">
         {/* Stats */}
@@ -330,10 +303,10 @@ export default function LorePage({ params }: LorePageProps) {
               <div className="text-4xl mb-3">📜</div>
               <h3 className="text-lg font-bold text-white mb-2">No Lore Rules Yet</h3>
               <p className="text-gray-500 mb-4 text-sm">Define the laws of your universe. What is always true? What can never happen?</p>
-              {!readOnly && <Button variant="gold" onClick={() => setShowForm(true)}>+ Add First Rule</Button>}
+              <Button variant="gold" onClick={() => setShowForm(true)}>+ Add First Rule</Button>
             </div>
           ) : (
-            <LoreMemoryPanel rules={rules} onDelete={readOnly ? undefined : handleDelete} />
+            <LoreMemoryPanel rules={rules} onDelete={handleDelete} />
           )
         )}
 

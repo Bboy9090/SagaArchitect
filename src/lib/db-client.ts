@@ -1,4 +1,4 @@
-import type { Universe as Project, Character, Scene, StoryboardPanel, WritingDocument, WritingDocumentRevision } from './types';
+import type { Universe as Project, Character, Scene, StoryboardPanel, WritingDocument, WritingDocumentRevision, Faction, Location, TimelineEvent, StoryArc, LoreRule } from './types';
 import type { PhoenixMediaDocument, PhoenixMediaDocumentKind } from './media-composition';
 import type { ProjectCanon } from './canon-db-mapping';
 import type { PhoenixStudioDocument, PhoenixStudioDocumentEnvelope, PhoenixStudioDocumentKind } from './studio-document';
@@ -108,6 +108,48 @@ export async function dbGetCanon(projectId: string): Promise<ProjectCanon> {
   try { json = await res.json(); } catch { /* handled below */ }
   if (!res.ok || !json.ok || !json.data) throw new Error(json.error || `Canon request failed (HTTP ${res.status})`);
   return json.data;
+}
+
+/** Editable cloud canon sections and the entry type each one stores. */
+export interface CanonEntryTypes { factions: Faction; locations: Location; timeline: TimelineEvent; arcs: StoryArc; lore: LoreRule }
+export type CanonSection = keyof CanonEntryTypes;
+
+async function canonWrite<T>(url: string, init: RequestInit, action: string): Promise<T> {
+  let res: Response;
+  try { res = await fetch(url, { ...init, cache: 'no-store' }); }
+  catch (err) { throw new Error(`Could not ${action}: ${err instanceof Error ? err.message : 'network error'}`); }
+  let json: { ok?: boolean; data?: T; error?: string } = {};
+  try { json = await res.json(); } catch { /* reported below */ }
+  if (!res.ok || !json.ok) throw new Error(`Could not ${action}: ${json.error || `HTTP ${res.status}`}`);
+  return json.data as T;
+}
+
+/** Create or update one cloud canon entry; returns the stored entry (server id). */
+export async function dbSaveCanonEntry<K extends CanonSection>(projectId: string, section: K, entry: CanonEntryTypes[K]): Promise<CanonEntryTypes[K]> {
+  return canonWrite<CanonEntryTypes[K]>(`/api/db/projects/${encodeURIComponent(projectId)}/canon/${section}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entry),
+  }, `save ${section} entry`);
+}
+
+export async function dbDeleteCanonEntry(projectId: string, section: CanonSection, entryId: string): Promise<void> {
+  await canonWrite<unknown>(`/api/db/projects/${encodeURIComponent(projectId)}/canon/${section}/${encodeURIComponent(entryId)}`, { method: 'DELETE' }, `delete ${section} entry`);
+}
+
+/**
+ * Save several entries in order. Stops at the first failure and reports how many were saved,
+ * so a partial save is never presented as complete.
+ */
+export async function dbSaveCanonEntries<K extends CanonSection>(projectId: string, section: K, entries: CanonEntryTypes[K][]): Promise<CanonEntryTypes[K][]> {
+  const saved: CanonEntryTypes[K][] = [];
+  for (const entry of entries) {
+    try { saved.push(await dbSaveCanonEntry(projectId, section, entry)); }
+    catch (err) {
+      const e = new Error(`Saved ${saved.length} of ${entries.length} ${section} entries; ${err instanceof Error ? err.message : 'the rest failed'}`) as Error & { saved: CanonEntryTypes[K][] };
+      e.saved = saved;
+      throw e;
+    }
+  }
+  return saved;
 }
 
 // SCENES

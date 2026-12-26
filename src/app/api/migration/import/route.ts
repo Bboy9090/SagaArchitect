@@ -58,8 +58,10 @@ export const POST = withApiContext(async (req, context) => {
   locations.forEach((location: { id: string }) => locationIdMap.set(location.id, crypto.randomUUID()));
   scenes.forEach((scene: { id: string }) => sceneIdMap.set(scene.id, crypto.randomUUID()));
 
+  // Canon references are names or ids: ids of imported entities are remapped, everything else
+  // (names such as "The Liberation Front") is kept exactly — never dropped.
   const remapArray = (values: string[] | undefined | null, map: Map<string, string>) =>
-    (values || []).map((oldId) => map.get(oldId)).filter((id): id is string => typeof id === 'string');
+    (values || []).filter((v): v is string => typeof v === 'string' && v.trim() !== '').map((value) => map.get(value) ?? value);
 
   const createdStorageObjects: CreatedStorageObject[] = [];
   let warningCount = 0;

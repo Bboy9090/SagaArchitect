@@ -17,7 +17,7 @@ import {
 import { buildRainstormsSyncPayload, syncToRainstorms, pingRainstorms } from '@/lib/rainstorms';
 import type { Universe, Faction, Character, Location } from '@/lib/types';
 import { isDbMode } from '@/lib/storage-mode';
-import { dbGetCanon, dbGetProject, dbGetCharacters, dbSaveCharacter, dbGetAssets, dbUploadAsset, dbDeleteAsset, dbRenameAsset, dbGetStudioDocument, dbSaveStudioDocument, type ProjectAsset } from '@/lib/db-client';
+import { dbGetCanon, dbSaveCanonEntries, dbGetProject, dbGetCharacters, dbSaveCharacter, dbGetAssets, dbUploadAsset, dbDeleteAsset, dbRenameAsset, dbGetStudioDocument, dbSaveStudioDocument, type ProjectAsset } from '@/lib/db-client';
 import type { PhoenixAssetLibraryDocument, PhoenixAssetLibraryEntry } from '@/lib/studio-document';
 import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 import { GenerationErrorBanner, generationErrorMessage } from '@/components/ui/GenerationErrorBanner';
@@ -63,7 +63,6 @@ export default function CanonCorePage({ params }: CanonPageProps) {
   const [locations, setLocations] = useState<Location[]>([]);
   const [genLoading, setGenLoading] = useState<string | null>(null);
   const [genError, setGenError] = useState('');
-  const [isCloud, setIsCloud] = useState(false);
   // Cloud canon counts could not be loaded: show — instead of a false 0.
   const [canonUnknown, setCanonUnknown] = useState(false);
   const canonCount = (n: number): number | string => (canonUnknown ? '—' : n);
@@ -187,7 +186,6 @@ export default function CanonCorePage({ params }: CanonPageProps) {
   const fetchProjectData = useCallback(async () => {
     try {
       const isDb = isDbMode();
-      setIsCloud(isDb);
       let u: Universe | null = null;
       let chars: Character[] = [];
       // Cloud projects: factions, locations, timeline, arcs and lore come from the cloud canon.
@@ -345,6 +343,9 @@ export default function CanonCorePage({ params }: CanonPageProps) {
     setSyncMessage(result.message + (result.detail ? `\n\nDetail: ${result.detail}` : ''));
   };
 
+  /** Full canon context for AI generation, from the store this project lives in. */
+  const generationPayload = async () => (isDbMode() && universe ? { universe, ...(await dbGetCanon(id)) } : buildCanonPayload());
+
   const generateLocations = async () => {
     if (!universe) return;
     setGenLoading('locations');
@@ -353,15 +354,20 @@ export default function CanonCorePage({ params }: CanonPageProps) {
       const generated = await requestGeneration(
         '/api/generate/locations',
         // Send full canon context so locations tie into existing lore
-        buildCanonPayload(),
+        await generationPayload(),
         pickArray<Omit<Location, 'id' | 'universe_id'>>('locations'),
         'locations',
       );
       const newLocs: Location[] = generated.map(l => ({ ...l, id: crypto.randomUUID(), universe_id: id }));
-      const allLocs = appendGenerated(getLocations(id), newLocs);
-      saveLocations(id, allLocs);
-      setLocations(allLocs);
-      setStats(prev => ({ ...prev, locations: allLocs.length }));
+      if (isDbMode()) {
+        // Cloud: saved to the database (a partial save is reported), then the page reloads its data.
+        try { await dbSaveCanonEntries(id, 'locations', newLocs); } finally { await fetchProjectData(); }
+      } else {
+        const allLocs = appendGenerated(getLocations(id), newLocs);
+        saveLocations(id, allLocs);
+        setLocations(allLocs);
+        setStats(prev => ({ ...prev, locations: allLocs.length }));
+      }
     } catch (err) {
       setGenError(generationErrorMessage(err));
     } finally {
@@ -376,13 +382,18 @@ export default function CanonCorePage({ params }: CanonPageProps) {
       const generated = await requestGeneration(
         '/api/generate/factions',
         // Send full canon context for consistent faction generation
-        buildCanonPayload(),
+        await generationPayload(),
         pickArray<Omit<Faction, 'id' | 'universe_id'>>('factions'),
         'factions',
       );
-      const all = appendGenerated(getFactions(id), generated.map(f => ({ ...f, id: crypto.randomUUID(), universe_id: id })));
-      saveFactions(id, all);
-      setStats(prev => ({ ...prev, factions: all.length }));
+      const newFactions: Faction[] = generated.map(f => ({ ...f, id: crypto.randomUUID(), universe_id: id }));
+      if (isDbMode()) {
+        try { await dbSaveCanonEntries(id, 'factions', newFactions); } finally { await fetchProjectData(); }
+      } else {
+        const all = appendGenerated(getFactions(id), newFactions);
+        saveFactions(id, all);
+        setStats(prev => ({ ...prev, factions: all.length }));
+      }
     } catch (err) {
       setGenError(generationErrorMessage(err));
     } finally {
@@ -395,7 +406,7 @@ export default function CanonCorePage({ params }: CanonPageProps) {
     setGenError('');
     try {
       // Send full canon context for consistent character generation (cloud: from the database).
-      const payload = isDbMode() && universe ? { universe, ...(await dbGetCanon(id)) } : buildCanonPayload();
+      const payload = await generationPayload();
       const generated = await requestGeneration(
         '/api/generate/characters',
         payload,
@@ -497,8 +508,6 @@ export default function CanonCorePage({ params }: CanonPageProps) {
           <Button
             variant="ghost" size="sm"
             loading={genLoading === 'factions'}
-            disabled={isCloud}
-            title={isCloud ? 'Factions are stored only in this browser; cloud projects cannot save them yet' : undefined}
             onClick={generateFactions}
           >
             ✨ Generate
@@ -532,7 +541,7 @@ export default function CanonCorePage({ params }: CanonPageProps) {
       content: (
         <div className="space-y-3">
           <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" loading={genLoading === 'locations'} disabled={isCloud} title={isCloud ? 'Locations are stored only in this browser; cloud projects cannot save them yet' : undefined} onClick={generateLocations}>
+            <Button variant="ghost" size="sm" loading={genLoading === 'locations'} onClick={generateLocations}>
               ✨ Generate Locations
             </Button>
           </div>

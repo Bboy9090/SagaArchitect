@@ -119,8 +119,14 @@ function optionalMappedId(value: unknown, map: IdMap, label: string): string | n
   return requiredMappedId(value, map, label);
 }
 
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Canon references are names or ids. Ids must point inside the backup (remapped to the restored
+ * entity); names are kept exactly as written.
+ */
 function remapArray(values: string[], map: IdMap, label: string): string[] {
-  return values.map((value, index) => requiredMappedId(value, map, `${label}[${index}]`));
+  return values.map((value, index) => (UUID_SHAPE.test(value) ? requiredMappedId(value, map, `${label}[${index}]`) : value));
 }
 
 function requireSourceProject(row: UnknownRecord, sourceProjectId: string, label: string): void {

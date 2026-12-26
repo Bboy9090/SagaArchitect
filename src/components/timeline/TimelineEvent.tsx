@@ -38,6 +38,7 @@ export function TimelineEventItem({ event, index, onDelete }: TimelineEventProps
               {onDelete && (
                 <button
                   onClick={() => onDelete(event.id)}
+                  aria-label={`Delete timeline event ${event.title}`}
                   className="text-gray-600 hover:text-[#c41e3a] transition-colors opacity-0 group-hover:opacity-100 p-1"
                 >
                   <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">

@@ -10,7 +10,6 @@ import { getArcs, getCharacters, getFactions, getLocations, getTimeline } from '
 import { buildStoryMapGraph, type StoryMapEdgeKind, type StoryMapNodeKind } from '@/lib/storymap-graph';
 import type { Character, Faction, Location, StoryArc, TimelineEvent } from '@/lib/types';
 import { resolveCanonAccess } from '@/lib/canon-access';
-import { CloudReadOnlyNotice } from '@/components/ui/CloudReadOnlyNotice';
 import { LoadErrorBanner } from '@/components/ui/LoadErrorBanner';
 
 interface StoryMapPageProps {
@@ -48,8 +47,6 @@ export default function StoryMapPage({ params }: StoryMapPageProps) {
   const { id } = use(params);
   const router = useRouter();
   const [cloudError, setCloudError] = useState('');
-  // Cloud projects: sections are shown read-only from the cloud canon.
-  const [readOnly, setReadOnly] = useState(false);
   const [characters, setCharacters] = useState<Character[]>([]);
   const [factions, setFactions] = useState<Faction[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
@@ -69,7 +66,7 @@ export default function StoryMapPage({ params }: StoryMapPageProps) {
       const access = await resolveCanonAccess(id);
       if (access.kind === 'missing') { router.push('/dashboard'); return; }
       if (access.kind === 'error') { setCloudError(access.message); setLoading(false); return; }
-      if (access.kind === 'cloud') { setReadOnly(true); setCharacters(access.canon.characters); setFactions(access.canon.factions); setLocations(access.canon.locations); setArcs(access.canon.story_arcs); setEvents(access.canon.timeline); setLoading(false); return; }
+      if (access.kind === 'cloud') { setCharacters(access.canon.characters); setFactions(access.canon.factions); setLocations(access.canon.locations); setArcs(access.canon.story_arcs); setEvents(access.canon.timeline); setLoading(false); return; }
       setCharacters(getCharacters(id));
       setFactions(getFactions(id));
       setLocations(getLocations(id));
@@ -161,7 +158,6 @@ export default function StoryMapPage({ params }: StoryMapPageProps) {
           </div>
         }
       />
-      {readOnly && <CloudReadOnlyNotice section="Canon entries" />}
 
       <div className="space-y-5 px-4 py-6 md:px-6">
         <section className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
