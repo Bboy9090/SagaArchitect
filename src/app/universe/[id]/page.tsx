@@ -17,9 +17,12 @@ import {
 import { buildRainstormsSyncPayload, syncToRainstorms, pingRainstorms } from '@/lib/rainstorms';
 import type { Universe, Faction, Character, Location } from '@/lib/types';
 import { isDbMode } from '@/lib/storage-mode';
-import { dbGetProject, dbGetCharacters, dbSaveCharacter, dbGetAssets, dbUploadAsset, dbDeleteAsset, dbRenameAsset, dbGetStudioDocument, dbSaveStudioDocument, type ProjectAsset } from '@/lib/db-client';
+import { dbGetCanon, dbGetProject, dbGetCharacters, dbSaveCharacter, dbGetAssets, dbUploadAsset, dbDeleteAsset, dbRenameAsset, dbGetStudioDocument, dbSaveStudioDocument, type ProjectAsset } from '@/lib/db-client';
 import type { PhoenixAssetLibraryDocument, PhoenixAssetLibraryEntry } from '@/lib/studio-document';
 import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
+import { GenerationErrorBanner, generationErrorMessage } from '@/components/ui/GenerationErrorBanner';
+import { requestGeneration, pickArray, appendGenerated } from '@/lib/generation-client';
+import type { ProjectCanon } from '@/lib/canon-db-mapping';
 
 interface Section {
   id: string;
@@ -59,6 +62,11 @@ export default function CanonCorePage({ params }: CanonPageProps) {
   const [charsUnknown, setCharsUnknown] = useState(false);
   const [locations, setLocations] = useState<Location[]>([]);
   const [genLoading, setGenLoading] = useState<string | null>(null);
+  const [genError, setGenError] = useState('');
+  const [isCloud, setIsCloud] = useState(false);
+  // Cloud canon counts could not be loaded: show — instead of a false 0.
+  const [canonUnknown, setCanonUnknown] = useState(false);
+  const canonCount = (n: number): number | string => (canonUnknown ? '—' : n);
   const [exportCopied, setExportCopied] = useState(false);
   const [assetsList, setAssetsList] = useState<ProjectAsset[]>([]);
   const [assetQuery, setAssetQuery] = useState('');
@@ -179,8 +187,11 @@ export default function CanonCorePage({ params }: CanonPageProps) {
   const fetchProjectData = useCallback(async () => {
     try {
       const isDb = isDbMode();
+      setIsCloud(isDb);
       let u: Universe | null = null;
       let chars: Character[] = [];
+      // Cloud projects: factions, locations, timeline, arcs and lore come from the cloud canon.
+      let canon: ProjectCanon | null = null;
       if (isDb) {
         u = await dbGetProject(id);
         // Characters and assets failures are shown on the page; they no longer redirect or look empty.
@@ -198,6 +209,8 @@ export default function CanonCorePage({ params }: CanonPageProps) {
             entries: loadedAssetLibrary.entries.filter(entry => existingAssetIds.has(entry.assetId)),
           });
         } catch (err) { problems.push(loadErrorMessage(err)); }
+        try { canon = await dbGetCanon(id); setCanonUnknown(false); }
+        catch (err) { problems.push(loadErrorMessage(err)); setCanonUnknown(true); }
         setLoadError(problems.join('; '));
       } else {
         u = getUniverseById(id) || null;
@@ -211,19 +224,20 @@ export default function CanonCorePage({ params }: CanonPageProps) {
 
       setUniverse(u);
       setCharactersList(chars);
-      const locs = getLocations(id);
+      const section = <T,>(fromCanon: (c: ProjectCanon) => T[], fromLocal: () => T[]): T[] => (canon ? fromCanon(canon) : isDb ? [] : fromLocal());
+      const locs = section(c => c.locations, () => getLocations(id));
       setLocations(locs);
       setStats({
         chars: chars.length,
-        factions: getFactions(id).length,
+        factions: section(c => c.factions, () => getFactions(id)).length,
         locations: locs.length,
-        events: getTimeline(id).length,
-        arcs: getArcs(id).length,
-        lore: getLoreRules(id).length,
+        events: section(c => c.timeline, () => getTimeline(id)).length,
+        arcs: section(c => c.story_arcs, () => getArcs(id)).length,
+        lore: section(c => c.lore_rules, () => getLoreRules(id)).length,
       });
     } catch (err) {
-      console.error(err);
-      router.push('/dashboard');
+      // The project itself could not be loaded: say so instead of bouncing to the dashboard.
+      setLoadError(loadErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -334,24 +348,76 @@ export default function CanonCorePage({ params }: CanonPageProps) {
   const generateLocations = async () => {
     if (!universe) return;
     setGenLoading('locations');
+    setGenError('');
     try {
-      const res = await fetch('/api/generate/locations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const generated = await requestGeneration(
+        '/api/generate/locations',
         // Send full canon context so locations tie into existing lore
-        body: JSON.stringify(buildCanonPayload()),
-      });
-      const data = await res.json();
-      if (data.locations) {
-        const newLocs: Location[] = data.locations.map((l: Omit<Location, 'id' | 'universe_id'>) => ({
-          ...l,
-          id: crypto.randomUUID(),
-          universe_id: id,
-        }));
-        saveLocations(id, newLocs);
-        setLocations(newLocs);
-        setStats(prev => ({ ...prev, locations: newLocs.length }));
+        buildCanonPayload(),
+        pickArray<Omit<Location, 'id' | 'universe_id'>>('locations'),
+        'locations',
+      );
+      const newLocs: Location[] = generated.map(l => ({ ...l, id: crypto.randomUUID(), universe_id: id }));
+      const allLocs = appendGenerated(getLocations(id), newLocs);
+      saveLocations(id, allLocs);
+      setLocations(allLocs);
+      setStats(prev => ({ ...prev, locations: allLocs.length }));
+    } catch (err) {
+      setGenError(generationErrorMessage(err));
+    } finally {
+      setGenLoading(null);
+    }
+  };
+
+  const generateFactions = async () => {
+    setGenLoading('factions');
+    setGenError('');
+    try {
+      const generated = await requestGeneration(
+        '/api/generate/factions',
+        // Send full canon context for consistent faction generation
+        buildCanonPayload(),
+        pickArray<Omit<Faction, 'id' | 'universe_id'>>('factions'),
+        'factions',
+      );
+      const all = appendGenerated(getFactions(id), generated.map(f => ({ ...f, id: crypto.randomUUID(), universe_id: id })));
+      saveFactions(id, all);
+      setStats(prev => ({ ...prev, factions: all.length }));
+    } catch (err) {
+      setGenError(generationErrorMessage(err));
+    } finally {
+      setGenLoading(null);
+    }
+  };
+
+  const generateCharacters = async () => {
+    setGenLoading('characters');
+    setGenError('');
+    try {
+      // Send full canon context for consistent character generation (cloud: from the database).
+      const payload = isDbMode() && universe ? { universe, ...(await dbGetCanon(id)) } : buildCanonPayload();
+      const generated = await requestGeneration(
+        '/api/generate/characters',
+        payload,
+        pickArray<Omit<Character, 'id' | 'universe_id'>>('characters'),
+        'characters',
+      );
+      const newChars: Character[] = generated.map(c => ({ ...c, id: crypto.randomUUID(), universe_id: id }));
+      if (isDbMode()) {
+        let saved = 0;
+        try {
+          for (const char of newChars) { await dbSaveCharacter(id, char); saved += 1; }
+        } catch (err) {
+          throw new Error(`Saved ${saved} of ${newChars.length} generated characters; saving the rest failed: ${loadErrorMessage(err)}`);
+        } finally {
+          await fetchProjectData();
+        }
+      } else {
+        saveCharacters(id, appendGenerated(getCharacters(id), newChars));
+        await fetchProjectData();
       }
+    } catch (err) {
+      setGenError(generationErrorMessage(err));
     } finally {
       setGenLoading(null);
     }
@@ -365,7 +431,7 @@ export default function CanonCorePage({ params }: CanonPageProps) {
     </Navigation>
   );
 
-  if (!universe) return null;
+  if (!universe) return loadError ? <Navigation><LoadErrorBanner message={loadError} /></Navigation> : null;
 
   const sections: Section[] = [
     {
@@ -422,7 +488,7 @@ export default function CanonCorePage({ params }: CanonPageProps) {
     {
       id: 'factions',
       icon: '🏛️',
-      title: `Factions (${stats.factions})`,
+      title: `Factions (${canonCount(stats.factions)})`,
       content: (
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={() => router.push(`/universe/${id}/factions`)}>
@@ -431,24 +497,9 @@ export default function CanonCorePage({ params }: CanonPageProps) {
           <Button
             variant="ghost" size="sm"
             loading={genLoading === 'factions'}
-            onClick={async () => {
-              setGenLoading('factions');
-              try {
-                const res = await fetch('/api/generate/factions', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  // Send full canon context for consistent faction generation
-                  body: JSON.stringify(buildCanonPayload()),
-                });
-                const data = await res.json();
-                if (data.factions) {
-                  saveFactions(id, data.factions.map((f: Omit<Faction, 'id' | 'universe_id'>) => ({
-                    ...f, id: crypto.randomUUID(), universe_id: id,
-                  })));
-                  setStats(prev => ({ ...prev, factions: data.factions.length }));
-                }
-              } finally { setGenLoading(null); }
-            }}
+            disabled={isCloud}
+            title={isCloud ? 'Factions are stored only in this browser; cloud projects cannot save them yet' : undefined}
+            onClick={generateFactions}
           >
             ✨ Generate
           </Button>
@@ -467,31 +518,7 @@ export default function CanonCorePage({ params }: CanonPageProps) {
           <Button
             variant="ghost" size="sm"
             loading={genLoading === 'characters'}
-            onClick={async () => {
-              setGenLoading('characters');
-              try {
-                const res = await fetch('/api/generate/characters', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  // Send full canon context for consistent character generation
-                  body: JSON.stringify(buildCanonPayload()),
-                });
-                const data = await res.json();
-                if (data.characters) {
-                  const newChars = data.characters.map((c: Omit<Character, 'id' | 'universe_id'>) => ({
-                    ...c, id: crypto.randomUUID(), universe_id: id,
-                  }));
-                  if (isDbMode()) {
-                    for (const char of newChars) {
-                      await dbSaveCharacter(id, char);
-                    }
-                  } else {
-                    saveCharacters(id, newChars);
-                  }
-                  await fetchProjectData();
-                }
-              } finally { setGenLoading(null); }
-            }}
+            onClick={generateCharacters}
           >
             ✨ Generate
           </Button>
@@ -501,11 +528,11 @@ export default function CanonCorePage({ params }: CanonPageProps) {
     {
       id: 'locations',
       icon: '📍',
-      title: `Locations (${stats.locations})`,
+      title: `Locations (${canonCount(stats.locations)})`,
       content: (
         <div className="space-y-3">
           <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" loading={genLoading === 'locations'} onClick={generateLocations}>
+            <Button variant="ghost" size="sm" loading={genLoading === 'locations'} disabled={isCloud} title={isCloud ? 'Locations are stored only in this browser; cloud projects cannot save them yet' : undefined} onClick={generateLocations}>
               ✨ Generate Locations
             </Button>
           </div>
@@ -531,7 +558,7 @@ export default function CanonCorePage({ params }: CanonPageProps) {
     {
       id: 'timeline',
       icon: '⏳',
-      title: `Timeline (${stats.events} events)`,
+      title: `Timeline (${canonCount(stats.events)} events)`,
       content: (
         <Button variant="secondary" size="sm" onClick={() => router.push(`/universe/${id}/timeline`)}>
           View Full Timeline
@@ -541,7 +568,7 @@ export default function CanonCorePage({ params }: CanonPageProps) {
     {
       id: 'lore',
       icon: '⚡',
-      title: `Lore Rules (${stats.lore})`,
+      title: `Lore Rules (${canonCount(stats.lore)})`,
       content: (
         <Button variant="secondary" size="sm" onClick={() => router.push(`/universe/${id}/lore`)}>
           Open Lore Memory
@@ -931,6 +958,7 @@ export default function CanonCorePage({ params }: CanonPageProps) {
         }
       />
       {loadError && <LoadErrorBanner message={loadError} />}
+      <GenerationErrorBanner message={genError} onDismiss={() => setGenError('')} />
 
       <div className="max-w-4xl mx-auto px-6 py-8">
         {/* Meta info */}
@@ -952,11 +980,11 @@ export default function CanonCorePage({ params }: CanonPageProps) {
         <div className="grid grid-cols-3 md:grid-cols-6 gap-2 mb-8">
           {[
             { label: 'Characters', value: charsUnknown ? '—' : stats.chars, href: 'characters' },
-            { label: 'Factions', value: stats.factions, href: 'factions' },
-            { label: 'Locations', value: stats.locations, href: '' },
-            { label: 'Events', value: stats.events, href: 'timeline' },
-            { label: 'Arcs', value: stats.arcs, href: 'arcs' },
-            { label: 'Lore Rules', value: stats.lore, href: 'lore' },
+            { label: 'Factions', value: canonCount(stats.factions), href: 'factions' },
+            { label: 'Locations', value: canonCount(stats.locations), href: '' },
+            { label: 'Events', value: canonCount(stats.events), href: 'timeline' },
+            { label: 'Arcs', value: canonCount(stats.arcs), href: 'arcs' },
+            { label: 'Lore Rules', value: canonCount(stats.lore), href: 'lore' },
           ].map(stat => (
             <button
               key={stat.label}
@@ -1041,12 +1069,12 @@ export default function CanonCorePage({ params }: CanonPageProps) {
           {/* Stats summary */}
           <div className="grid grid-cols-3 gap-2 text-center">
             {[
-              { label: 'Factions', value: stats.factions },
+              { label: 'Factions', value: canonCount(stats.factions) },
               { label: 'Characters', value: charsUnknown ? '—' : stats.chars },
-              { label: 'Locations', value: stats.locations },
-              { label: 'Events', value: stats.events },
-              { label: 'Arcs', value: stats.arcs },
-              { label: 'Lore Rules', value: stats.lore },
+              { label: 'Locations', value: canonCount(stats.locations) },
+              { label: 'Events', value: canonCount(stats.events) },
+              { label: 'Arcs', value: canonCount(stats.arcs) },
+              { label: 'Lore Rules', value: canonCount(stats.lore) },
             ].map(s => (
               <div key={s.label} className="bg-[#0f0f1a] border border-[#c9a84c]/10 rounded p-2">
                 <div className="text-lg font-bold text-[#c9a84c]">{s.value}</div>

@@ -11,6 +11,11 @@ import { Modal } from '@/components/ui/Modal';
 import { Spinner } from '@/components/ui/Spinner';
 import { getTimeline, saveTimelineEvent, deleteTimelineEvent, saveTimelineEvents, getUniverseById } from '@/lib/storage';
 import type { TimelineEvent } from '@/lib/types';
+import { resolveCanonAccess } from '@/lib/canon-access';
+import { CloudReadOnlyNotice } from '@/components/ui/CloudReadOnlyNotice';
+import { LoadErrorBanner } from '@/components/ui/LoadErrorBanner';
+import { GenerationErrorBanner, generationErrorMessage } from '@/components/ui/GenerationErrorBanner';
+import { requestGeneration, pickArray, appendGenerated } from '@/lib/generation-client';
 
 interface TimelinePageProps {
   params: Promise<{ id: string }>;
@@ -19,15 +24,21 @@ interface TimelinePageProps {
 export default function TimelinePage({ params }: TimelinePageProps) {
   const { id } = use(params);
   const router = useRouter();
+  const [cloudError, setCloudError] = useState('');
+  // Cloud projects: sections are shown read-only from the cloud canon.
+  const [readOnly, setReadOnly] = useState(false);
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [genError, setGenError] = useState('');
   const [showForm, setShowForm] = useState(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      const u = getUniverseById(id);
-      if (!u) { router.push('/dashboard'); return; }
+    const timer = setTimeout(async () => {
+      const access = await resolveCanonAccess(id);
+      if (access.kind === 'missing') { router.push('/dashboard'); return; }
+      if (access.kind === 'error') { setCloudError(access.message); setLoading(false); return; }
+      if (access.kind === 'cloud') { setReadOnly(true); setEvents(access.canon.timeline); setLoading(false); return; }
       setEvents(getTimeline(id));
       setLoading(false);
     }, 0);
@@ -48,23 +59,20 @@ export default function TimelinePage({ params }: TimelinePageProps) {
 
   const handleGenerate = async () => {
     setGenerating(true);
+    setGenError('');
     try {
       const universe = getUniverseById(id);
-      const res = await fetch('/api/generate/timeline', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ universe }),
-      });
-      const data = await res.json();
-      if (data.events) {
-        const newEvents: TimelineEvent[] = data.events.map((e: Omit<TimelineEvent, 'id' | 'universe_id'>) => ({
-          ...e,
-          id: crypto.randomUUID(),
-          universe_id: id,
-        }));
-        saveTimelineEvents(id, newEvents);
-        setEvents(newEvents);
-      }
+      const generated = await requestGeneration(
+        '/api/generate/timeline',
+        { universe },
+        pickArray<Omit<TimelineEvent, 'id' | 'universe_id'>>('events'),
+        'timeline events',
+      );
+      const newEvents: TimelineEvent[] = generated.map(e => ({ ...e, id: crypto.randomUUID(), universe_id: id }));
+      saveTimelineEvents(id, appendGenerated(getTimeline(id), newEvents));
+      setEvents(prev => appendGenerated(prev, newEvents));
+    } catch (err) {
+      setGenError(generationErrorMessage(err));
     } finally {
       setGenerating(false);
     }
@@ -78,12 +86,18 @@ export default function TimelinePage({ params }: TimelinePageProps) {
     </Navigation>
   );
 
+  if (cloudError) return (
+    <Navigation>
+      <LoadErrorBanner message={cloudError} />
+    </Navigation>
+  );
+
   return (
     <Navigation>
       <Header
         title="Timeline Engine"
         subtitle={`${events.length} historical event${events.length !== 1 ? 's' : ''}`}
-        actions={
+        actions={readOnly ? undefined : (
           <div className="flex gap-2">
             <Button variant="ghost" size="sm" loading={generating} onClick={handleGenerate}>
               ✨ Generate Timeline
@@ -92,8 +106,10 @@ export default function TimelinePage({ params }: TimelinePageProps) {
               + Add Event
             </Button>
           </div>
-        }
+        )}
       />
+      {readOnly && <CloudReadOnlyNotice section="Timeline events" />}
+      <GenerationErrorBanner message={genError} onDismiss={() => setGenError('')} />
 
       <div className="px-6 py-6 max-w-3xl">
         {events.length === 0 ? (
@@ -101,10 +117,10 @@ export default function TimelinePage({ params }: TimelinePageProps) {
             <div className="text-5xl mb-4">⏳</div>
             <h3 className="text-xl font-bold text-white mb-2">No Timeline Events Yet</h3>
             <p className="text-gray-500 mb-6">History is written by those who survive. Start writing yours.</p>
-            <div className="flex items-center justify-center gap-3">
+            {!readOnly && <div className="flex items-center justify-center gap-3">
               <Button variant="gold" onClick={() => setShowForm(true)}>+ Add Event</Button>
               <Button variant="secondary" loading={generating} onClick={handleGenerate}>✨ Generate with AI</Button>
-            </div>
+            </div>}
           </div>
         ) : (
           <div className="relative">
@@ -113,7 +129,7 @@ export default function TimelinePage({ params }: TimelinePageProps) {
                 key={event.id}
                 event={event}
                 index={idx}
-                onDelete={handleDelete}
+                onDelete={readOnly ? undefined : handleDelete}
               />
             ))}
           </div>

@@ -53,3 +53,14 @@ export function aiProviderFailureResponse(
     { status: 502, headers: mergeHeaders(headers) },
   );
 }
+
+/**
+ * Successful output from a configured, live AI provider. Clients that persist
+ * generated canon require this marker and refuse anything else (mock samples,
+ * proxies or routes that forgot to label their output).
+ */
+export function liveGenerationResponse<T>(payload: T, headers?: HeadersInit): NextResponse {
+  const merged = mergeHeaders(headers);
+  merged.set('x-phoenix-generation-mode', 'live');
+  return NextResponse.json(payload, { headers: merged });
+}
