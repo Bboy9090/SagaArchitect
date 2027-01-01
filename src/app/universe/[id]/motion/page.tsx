@@ -43,6 +43,7 @@ import {
 } from '@/lib/video-timeline';
 import type { Scene, StoryboardPanel, Universe } from '@/lib/types';
 import { newestStudioDocument } from '@/lib/studio-document';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 
 interface MotionComicPageProps {
   params: Promise<{ id: string }>;
@@ -50,6 +51,7 @@ interface MotionComicPageProps {
 
 export default function MotionComicPage({ params }: MotionComicPageProps) {
   const { id } = use(params);
+  const [loadError, setLoadError] = useState('');
   const router = useRouter();
   const [project, setProject] = useState<Universe | null>(null);
   const [scenes, setScenes] = useState<Scene[]>([]);
@@ -72,20 +74,31 @@ export default function MotionComicPage({ params }: MotionComicPageProps) {
     void (async () => {
       try {
         const loadedProject = isDbMode() ? await dbGetProject(id) : getUniverseById(id) || null;
-        const loadedScenes = isDbMode() ? await dbGetScenes(id) : getScenes(id);
         if (cancelled) return;
         setProject(loadedProject);
-        setScenes(loadedScenes);
-        const firstScene = loadedScenes[0]?.id || '';
-        setSceneId(firstScene);
-        if (firstScene) {
-          const loadedPanels = isDbMode() ? await dbGetStoryboardPanels(firstScene) : getStoryboardPanels(firstScene);
-          setPanels(loadedPanels);
+        // Scenes/panels failures are shown, and the timeline below still loads.
+        try {
+          const loadedScenes = isDbMode() ? await dbGetScenes(id) : getScenes(id);
+          if (cancelled) return;
+          setScenes(loadedScenes);
+          const firstScene = loadedScenes[0]?.id || '';
+          setSceneId(firstScene);
+          if (firstScene) {
+            const loadedPanels = isDbMode() ? await dbGetStoryboardPanels(firstScene) : getStoryboardPanels(firstScene);
+            setPanels(loadedPanels);
+          }
+        } catch (err) {
+          if (!cancelled) setLoadError(loadErrorMessage(err));
         }
         const localTimeline = loadMotionComicTimeline(id);
         const cloudTimeline = isDbMode() ? await dbGetStudioDocument<PhoenixVideoTimeline>(id, 'motion_timeline') : null;
         setTimeline(newestStudioDocument(localTimeline, cloudTimeline));
-        if (isDbMode()) setAssets(await dbGetAssets(id));
+        if (isDbMode()) {
+          try { setAssets(await dbGetAssets(id)); }
+          catch (err) { if (!cancelled) setLoadError(loadErrorMessage(err)); }
+        }
+      } catch (err) {
+        if (!cancelled) setLoadError(loadErrorMessage(err));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -97,8 +110,12 @@ export default function MotionComicPage({ params }: MotionComicPageProps) {
     if (!sceneId) return;
     let cancelled = false;
     void (async () => {
-      const loadedPanels = isDbMode() ? await dbGetStoryboardPanels(sceneId) : getStoryboardPanels(sceneId);
-      if (!cancelled) setPanels(loadedPanels);
+      try {
+        const loadedPanels = isDbMode() ? await dbGetStoryboardPanels(sceneId) : getStoryboardPanels(sceneId);
+        if (!cancelled) setPanels(loadedPanels);
+      } catch (err) {
+        if (!cancelled) setLoadError(loadErrorMessage(err));
+      }
     })();
     return () => { cancelled = true; };
   }, [sceneId]);
@@ -465,6 +482,7 @@ export default function MotionComicPage({ params }: MotionComicPageProps) {
           ) : null
         }
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
 
       <div className="grid min-h-[calc(100vh-80px)] grid-cols-1 2xl:grid-cols-[300px_minmax(0,1fr)_320px]">
         <aside className="border-r border-white/10 bg-[#070b15] p-4">
