@@ -9,6 +9,8 @@ import { Spinner } from '@/components/ui/Spinner';
 import { Button } from '@/components/ui/Button';
 import { saveUniverse } from '@/lib/storage';
 import type { Universe } from '@/lib/types';
+import { requestGeneration } from '@/lib/generation-client';
+import { generationErrorMessage } from '@/components/ui/GenerationErrorBanner';
 
 interface GeneratedUniverse {
   world_overview: string;
@@ -20,7 +22,8 @@ interface GeneratedUniverse {
 
 export default function UniverseNewPage() {
   const router = useRouter();
-  const [step, setStep] = useState<'form' | 'loading' | 'review'>('form');
+  const [step, setStep] = useState<'form' | 'loading' | 'review' | 'failed'>('form');
+  const [genError, setGenError] = useState('');
   const [formData, setFormData] = useState<Partial<Universe>>({});
   const [generated, setGenerated] = useState<GeneratedUniverse | null>(null);
   const [loadingText, setLoadingText] = useState('Preparing your production...');
@@ -45,30 +48,35 @@ export default function UniverseNewPage() {
     }, 1500);
 
     try {
-      const res = await fetch('/api/generate/universe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      });
-      const result = await res.json();
-      if (!res.ok) {
-        throw new Error(result.error ?? result.detail ?? `API returned ${res.status}`);
-      }
+      const result = await requestGeneration<GeneratedUniverse>(
+        '/api/generate/universe',
+        data,
+        d => (typeof d.world_overview === 'string' && d.world_overview.trim() && typeof d.creation_myth === 'string'
+          ? {
+              world_overview: d.world_overview,
+              creation_myth: d.creation_myth,
+              themes: Array.isArray(d.themes) ? d.themes.filter((t): t is string => typeof t === 'string') : [],
+              prophecy_hooks: Array.isArray(d.prophecy_hooks) ? d.prophecy_hooks.filter((t): t is string => typeof t === 'string') : [],
+              current_conflict: typeof d.current_conflict === 'string' ? d.current_conflict : '',
+            }
+          : undefined),
+        'world foundation',
+      );
       setGenerated(result);
       setStep('review');
-    } catch {
-      // Fallback to placeholder content on network/API errors
-      setGenerated({
-        world_overview: `${data.name} is a world shaped by ${data.concept}`,
-        creation_myth: `In the beginning, the forces of ${data.genre} shaped this world...`,
-        themes: ['Power and consequence', 'Identity', 'Legacy'],
-        prophecy_hooks: ['The chosen one walks among them unrecognized.'],
-        current_conflict: data.current_conflict || 'A great power struggles for dominance.',
-      });
-      setStep('review');
+    } catch (err) {
+      // No placeholder foundation: say what failed and let the creator retry or continue without AI.
+      setGenError(generationErrorMessage(err));
+      setStep('failed');
     } finally {
       clearInterval(interval);
     }
+  };
+
+  /** Save the creator's own form data with an empty foundation they can write themselves. */
+  const handleSaveWithoutAi = () => {
+    setGenerated({ world_overview: '', creation_myth: '', themes: [], prophecy_hooks: [], current_conflict: formData.current_conflict ?? '' });
+    setStep('review');
   };
 
   const handleSave = () => {
@@ -125,11 +133,34 @@ export default function UniverseNewPage() {
           </div>
         )}
 
+        {step === 'failed' && (
+          <div data-testid="universe-generation-failed" className="space-y-4">
+            <div role="alert" className="p-4 bg-amber-500/10 border border-amber-400/40 rounded-lg text-amber-100 text-sm">
+              <p className="font-bold mb-1">The AI world foundation could not be generated</p>
+              <p>{genError}</p>
+            </div>
+            <div className="flex gap-3 flex-wrap">
+              <Button variant="gold" onClick={() => formData && handleFormSubmit(formData as Parameters<typeof handleFormSubmit>[0])}>Try again</Button>
+              <Button variant="secondary" onClick={handleSaveWithoutAi}>Continue without AI</Button>
+              <Button variant="ghost" onClick={() => setStep('form')}>← Back to Form</Button>
+            </div>
+          </div>
+        )}
+
         {step === 'review' && generated && (
           <div className="space-y-6">
             <div className="p-4 bg-[#c9a84c]/5 border border-[#c9a84c]/30 rounded-lg">
-              <p className="text-[#c9a84c] text-sm font-medium mb-1">Production Foundation Ready</p>
-              <p className="text-gray-400 text-sm">Review the generated foundation, then open your Project Bible.</p>
+              {generated.world_overview ? (
+                <>
+                  <p className="text-[#c9a84c] text-sm font-medium mb-1">Production Foundation Ready</p>
+                  <p className="text-gray-400 text-sm">Review the AI-generated foundation, then open your Project Bible.</p>
+                </>
+              ) : (
+                <>
+                  <p className="text-[#c9a84c] text-sm font-medium mb-1">No AI foundation</p>
+                  <p className="text-gray-400 text-sm">Nothing was generated. Your project will be saved with your own details and empty foundation sections you can write yourself.</p>
+                </>
+              )}
             </div>
 
             <Section title="🌍 World Overview" content={generated.world_overview} />
@@ -175,7 +206,7 @@ function Section({ title, content }: { title: string; content: string }) {
   return (
     <div className="bg-[#0f0f1a] border border-[#c9a84c]/20 rounded-lg p-4">
       <h3 className="text-sm font-bold text-[#c9a84c] mb-2">{title}</h3>
-      <p className="text-gray-300 text-sm leading-relaxed whitespace-pre-line">{content}</p>
+      <p className="text-gray-300 text-sm leading-relaxed whitespace-pre-line">{content || <span className="text-gray-600 italic">Not written yet</span>}</p>
     </div>
   );
 }

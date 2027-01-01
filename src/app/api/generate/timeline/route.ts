@@ -1,6 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
 import { getAiProvider, hasConfiguredAiProvider } from '@/lib/ai-provider';
-import { aiProviderFailureResponse, isProductionLikeGenerationEnvironment, mockGenerationResponse } from '@/lib/ai-generation-policy';
+import { aiProviderFailureResponse, isProductionLikeGenerationEnvironment, mockGenerationResponse, liveGenerationResponse } from '@/lib/ai-generation-policy';
 import type { TimelineEvent } from '@/lib/types';
 import { buildCanonBlock, formatCanonBlockAsPrompt } from '@/lib/lore-engine';
 import type { CanonBlockInput } from '@/lib/lore-engine';
@@ -96,7 +96,7 @@ Return only valid JSON.`;
         : mockGenerationResponse({ events: mockTimeline(universe.id) });
     }
 
-    return NextResponse.json(JSON.parse(content));
+    return liveGenerationResponse(JSON.parse(content));
   } catch (error) {
     console.error('Timeline generation error:', error);
     return aiProviderFailureResponse('provider_error');

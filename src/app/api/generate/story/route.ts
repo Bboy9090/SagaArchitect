@@ -23,7 +23,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getAiProvider, hasConfiguredAiProvider } from '@/lib/ai-provider';
-import { aiProviderFailureResponse, isProductionLikeGenerationEnvironment, mockGenerationResponse } from '@/lib/ai-generation-policy';
+import { aiProviderFailureResponse, isProductionLikeGenerationEnvironment, mockGenerationResponse, liveGenerationResponse } from '@/lib/ai-generation-policy';
 import { buildCanonBlock, formatCanonBlockAsPrompt } from '@/lib/lore-engine';
 import type { CanonBlockInput } from '@/lib/lore-engine';
 import type { StoryFormat } from '@/lib/types';
@@ -179,7 +179,7 @@ export async function POST(req: NextRequest) {
       }
 
       console.log(`[LoreEngine] Story generated for universe "${lore_universe_id}" (${storyFormat})`);
-      return NextResponse.json({ story: JSON.parse(content) });
+      return liveGenerationResponse({ story: JSON.parse(content) });
     }
 
     // ─── Mode 1: full CanonBlockInput ─────────────────────────────────────────
@@ -215,7 +215,7 @@ export async function POST(req: NextRequest) {
         : mockGenerationResponse({ story: mockStory(universe.id, storyFormat, universe.name) });
     }
 
-    return NextResponse.json({ story: JSON.parse(content) });
+    return liveGenerationResponse({ story: JSON.parse(content) });
   } catch (error) {
     console.error('Story generation error:', error);
     return isProductionLikeGenerationEnvironment()

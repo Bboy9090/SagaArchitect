@@ -9,7 +9,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { Card } from '@/components/ui/Card';
 import { WritingRoom } from '@/components/writing/WritingRoom';
 import { isDbMode } from '@/lib/storage-mode';
-import { dbGetProject } from '@/lib/db-client';
+import { dbGetCanon, dbGetProject } from '@/lib/db-client';
 import {
   getUniverseById, getFactions, getCharacters, getLocations,
   getTimeline, getArcs, getLoreRules,
@@ -17,6 +17,9 @@ import {
 } from '@/lib/storage';
 import { buildCanonBlock, getCanonBlockStats } from '@/lib/lore-engine';
 import type { Universe, GeneratedStory, StoryFormat, MediaProjectType } from '@/lib/types';
+import { GenerationErrorBanner, generationErrorMessage } from '@/components/ui/GenerationErrorBanner';
+import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
+import { requestGeneration, pickObject } from '@/lib/generation-client';
 
 interface StoriesPageProps {
   params: Promise<{ id: string }>;
@@ -54,6 +57,18 @@ const RICHNESS_LABELS = {
   complete: { label: 'Complete canon', color: 'text-[#c9a84c]' },
 };
 
+/** This browser's canon for a local project. */
+function localCanon(id: string) {
+  return {
+    factions: getFactions(id),
+    characters: getCharacters(id),
+    locations: getLocations(id),
+    timeline: getTimeline(id),
+    lore_rules: getLoreRules(id),
+    story_arcs: getArcs(id),
+  };
+}
+
 export default function StoriesPage({ params }: StoriesPageProps) {
   const { id } = use(params);
   const router = useRouter();
@@ -61,6 +76,8 @@ export default function StoriesPage({ params }: StoriesPageProps) {
   const [stories, setStories] = useState<GeneratedStory[]>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [genError, setGenError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [selectedFormat, setSelectedFormat] = useState<StoryFormat>('opening_chapter');
   const [focusPrompt, setFocusPrompt] = useState('');
   const [activeStory, setActiveStory] = useState<GeneratedStory | null>(null);
@@ -69,21 +86,19 @@ export default function StoriesPage({ params }: StoriesPageProps) {
 
   useEffect(() => {
     void (async () => {
-      const u = isDbMode() ? await dbGetProject(id) : getUniverseById(id);
+      let u: Universe | null | undefined = null;
+      try { u = isDbMode() ? await dbGetProject(id) : getUniverseById(id); }
+      catch (err) { setLoadError(loadErrorMessage(err)); setLoading(false); return; }
       if (!u) { router.push('/dashboard'); return; }
       setUniverse(u);
       setStories(getStories(id));
 
-      const block = buildCanonBlock({
-        universe: u,
-        factions: getFactions(id),
-        characters: getCharacters(id),
-        locations: getLocations(id),
-        timeline: getTimeline(id),
-        lore_rules: getLoreRules(id),
-        story_arcs: getArcs(id),
-      });
-      setCanonRichness(getCanonBlockStats(block));
+      let canon = localCanon(id);
+      if (isDbMode()) {
+        try { canon = await dbGetCanon(id); }
+        catch (err) { setLoadError(loadErrorMessage(err)); }
+      }
+      setCanonRichness(getCanonBlockStats(buildCanonBlock({ universe: u, ...canon })));
       setLoading(false);
     })();
   }, [id, router]);
@@ -91,39 +106,40 @@ export default function StoriesPage({ params }: StoriesPageProps) {
   const handleGenerate = async () => {
     if (!universe) return;
     setGenerating(true);
+    setGenError('');
     try {
-      const res = await fetch('/api/generate/story', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      // Cloud projects: the canon comes from the database, not this browser.
+      const canon = isDbMode() ? await dbGetCanon(id) : localCanon(id);
+      const generated = await requestGeneration(
+        '/api/generate/story',
+        {
           universe,
-          factions: getFactions(id),
-          characters: getCharacters(id),
-          locations: getLocations(id),
-          timeline: getTimeline(id),
-          lore_rules: getLoreRules(id),
-          story_arcs: getArcs(id),
+          ...canon,
           format: selectedFormat,
           focusPrompt: focusPrompt.trim() || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (data.story) {
-        const story: GeneratedStory = {
-          id: crypto.randomUUID(),
-          universe_id: id,
-          title: data.story.title ?? 'Untitled Story',
-          format: selectedFormat,
-          content: data.story.content ?? '',
-          featured_characters: data.story.featured_characters ?? [],
-          featured_factions: data.story.featured_factions ?? [],
-          featured_locations: data.story.featured_locations ?? [],
-          created_at: new Date().toISOString(),
-        };
-        saveStory(story);
-        setStories(prev => [story, ...prev]);
-        setActiveStory(story);
+        },
+        pickObject<Partial<GeneratedStory>>('story'),
+        'story',
+      );
+      if (typeof generated.content !== 'string' || !generated.content.trim()) {
+        throw new Error('The AI response did not contain any story text. Nothing was saved.');
       }
+      const story: GeneratedStory = {
+        id: crypto.randomUUID(),
+        universe_id: id,
+        title: generated.title ?? 'Untitled Story',
+        format: selectedFormat,
+        content: generated.content,
+        featured_characters: generated.featured_characters ?? [],
+        featured_factions: generated.featured_factions ?? [],
+        featured_locations: generated.featured_locations ?? [],
+        created_at: new Date().toISOString(),
+      };
+      saveStory(story);
+      setStories(prev => [story, ...prev]);
+      setActiveStory(story);
+    } catch (err) {
+      setGenError(generationErrorMessage(err));
     } finally {
       setGenerating(false);
     }
@@ -144,7 +160,7 @@ export default function StoriesPage({ params }: StoriesPageProps) {
     </Navigation>
   );
 
-  if (!universe) return null;
+  if (!universe) return loadError ? <Navigation><LoadErrorBanner message={loadError} /></Navigation> : null;
 
   return (
     <Navigation>
@@ -163,6 +179,8 @@ export default function StoriesPage({ params }: StoriesPageProps) {
           </div>
         }
       />
+      {loadError && <LoadErrorBanner message={loadError} />}
+      <GenerationErrorBanner message={genError} onDismiss={() => setGenError('')} />
 
       {workspace === 'writing' ? <WritingRoom universe={universe} /> : (
       <div className="max-w-6xl mx-auto px-6 py-8">
