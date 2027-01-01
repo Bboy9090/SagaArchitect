@@ -65,7 +65,7 @@ await page.getByText('Iron Market').first().hover();
 await page.getByRole('button', { name: 'Delete faction Iron Market' }).click();
 await page.waitForSelector('[data-testid=load-error]', { timeout: 30000 });
 const delErr = await page.textContent('[data-testid=load-error]');
-ok('cloud factions: failed delete shown, entry kept (simulated HTTP 500)', /Could not delete factions entry: Database not initialized/.test(delErr) && await page.isVisible('text=Iron Market') && sql(`select count(*) from factions where name='Iron Market'`) === '1', delErr);
+ok('cloud factions: failed delete shown, entry kept (simulated HTTP 500)', /Could not delete factions entry: Database not initialized\. Nothing was changed\./.test(delErr) && await page.isVisible('text=Iron Market') && sql(`select count(*) from factions where name='Iron Market'`) === '1', delErr);
 await page.screenshot({ path: path.join(OUT, 'cloud-factions-edit.png') });
 await page.close();
 

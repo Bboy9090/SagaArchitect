@@ -40,3 +40,9 @@ test('local-to-cloud import keeps name references instead of dropping them', () 
   assert.match(src, /map\.get\(value\) \?\? value/);
   assert.doesNotMatch(src, /map\(\(oldId\) => map\.get\(oldId\)\)\.filter/);
 });
+
+test('an arc update may keep its stored (legacy) type; new arcs must use a known type', () => {
+  assert.equal(canonEntryToRow('arcs', { title: 'Sister Search', type: 'main' }, { existingArcType: 'main' }).type, 'main');
+  assert.throws(() => canonEntryToRow('arcs', { title: 'Sister Search', type: 'main' }), /type must be one of/);
+  assert.throws(() => canonEntryToRow('arcs', { title: 'x', type: 'other' }, { existingArcType: 'main' }), /type must be one of/);
+});

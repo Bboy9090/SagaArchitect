@@ -21,15 +21,22 @@ interface TimelinePageProps {
 export default function TimelinePage({ params }: TimelinePageProps) {
   const { id } = use(params);
   // Local projects: this browser. Cloud projects: the cloud database.
-  const { items: events, loading, loadError, actionError, add, remove, addGenerated, generationContext } = useCanonSection(id, 'timeline');
+  const { items: events, loading, loadError, actionError, add, update, remove, addGenerated, generationContext } = useCanonSection(id, 'timeline');
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<TimelineEvent | null>(null);
 
   const handleDelete = (eventId: string) => { void remove(eventId); };
 
   const handleSave = async (data: Omit<TimelineEvent, 'id'>) => {
     if (await add({ ...data, id: crypto.randomUUID() })) setShowForm(false);
+  };
+
+  // Edit in place: form output is merged over the original so fields the form does not show are kept.
+  const handleEditSave = async (data: Omit<TimelineEvent, 'id'>) => {
+    if (!editing) return;
+    if (await update({ ...editing, ...data, id: editing.id })) setEditing(null);
   };
 
   const handleGenerate = async () => {
@@ -80,7 +87,7 @@ export default function TimelinePage({ params }: TimelinePageProps) {
           </div>
         )}
       />
-      {actionError && <LoadErrorBanner message={actionError} />}
+      {actionError && <LoadErrorBanner message={actionError} note="Nothing was changed." />}
       <GenerationErrorBanner message={genError} onDismiss={() => setGenError('')} />
 
       <div className="px-6 py-6 max-w-3xl">
@@ -102,6 +109,7 @@ export default function TimelinePage({ params }: TimelinePageProps) {
                 event={event}
                 index={idx}
                 onDelete={handleDelete}
+                onEdit={setEditing}
               />
             ))}
           </div>
@@ -114,6 +122,18 @@ export default function TimelinePage({ params }: TimelinePageProps) {
           onSave={handleSave}
           onCancel={() => setShowForm(false)}
         />
+      </Modal>
+
+      <Modal open={editing !== null} onClose={() => setEditing(null)} title="Edit Timeline Event" size="lg">
+        {editing && (
+          <TimelineForm
+            key={editing.id}
+            universeId={id}
+            initial={editing}
+            onSave={handleEditSave}
+            onCancel={() => setEditing(null)}
+          />
+        )}
       </Modal>
     </Navigation>
   );

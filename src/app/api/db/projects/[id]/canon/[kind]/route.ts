@@ -31,13 +31,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     try { body = await req.json(); } catch { return NextResponse.json({ ok: false, code: 'INVALID_JSON', error: 'Request body must be JSON' }, { status: 400, headers: noStore }); }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({ ok: false, code: 'INVALID_ENTRY', error: 'Entry must be an object' }, { status: 400, headers: noStore });
 
-    const values = canonEntryToRow(kind, body);
     const { table, map, entity } = CANON_TABLES[kind];
     const entryId = typeof body.id === 'string' && UUID.test(body.id) ? body.id : crypto.randomUUID();
 
     const saved = await database.transaction(async (tx) => {
       const [existing] = await tx.select().from(table).where(eq(table.id, entryId)).limit(1);
       if (existing && existing.projectId !== projectId) throw new CanonEntryError('Entry belongs to another project');
+      const values = canonEntryToRow(kind, body, { existingArcType: existing && 'type' in existing ? String(existing.type ?? '') : undefined });
       const row = existing
         ? (await tx.update(table).set({ ...values, version: existing.version + 1, updatedAt: new Date() } as never).where(eq(table.id, entryId)).returning())[0]
         : (await tx.insert(table).values({ ...values, id: entryId, projectId } as never).returning())[0];

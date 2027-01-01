@@ -9,6 +9,8 @@ interface ArcFormProps {
   onSave: (arc: Omit<StoryArc, 'id'>) => void;
   onCancel: () => void;
   selectedType?: ArcType;
+  /** Existing arc to edit (fields prefilled). */
+  initial?: Partial<StoryArc>;
 }
 
 const ARC_TYPES: { type: ArcType; label: string; icon: string }[] = [
@@ -22,16 +24,16 @@ const ARC_TYPES: { type: ArcType; label: string; icon: string }[] = [
   { type: 'empire_fall', label: 'Empire Fall Arc', icon: '🏚️' },
 ];
 
-export function ArcForm({ universeId, onSave, onCancel, selectedType }: ArcFormProps) {
+export function ArcForm({ universeId, onSave, onCancel, selectedType, initial }: ArcFormProps) {
   const [form, setForm] = useState({
-    title: '',
-    type: selectedType ?? 'hero' as ArcType,
-    summary: '',
-    start_point: '',
-    end_point: '',
-    involved_characters: '',
-    involved_factions: '',
-    themes: '',
+    title: initial?.title ?? '',
+    type: (initial?.type ?? selectedType ?? 'hero') as ArcType,
+    summary: initial?.summary ?? '',
+    start_point: initial?.start_point ?? '',
+    end_point: initial?.end_point ?? '',
+    involved_characters: initial?.involved_characters?.join(', ') ?? '',
+    involved_factions: initial?.involved_factions?.join(', ') ?? '',
+    themes: initial?.themes?.join(', ') ?? '',
   });
 
   const inputClass = 'w-full bg-[#0a0a0f] border border-[#c9a84c]/30 text-white rounded px-3 py-2 text-sm focus:outline-none focus:border-[#c9a84c] placeholder-gray-600';

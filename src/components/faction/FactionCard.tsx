@@ -9,10 +9,11 @@ import { ShareAsArchetypeButton } from '@/components/shared-lore/ShareAsArchetyp
 interface FactionCardProps {
   faction: Faction;
   onDelete?: (id: string) => void;
+  onEdit?: (faction: Faction) => void;
   universeMeta?: { genre?: string; tone?: string; era?: string };
 }
 
-export function FactionCard({ faction, onDelete, universeMeta = {} }: FactionCardProps) {
+export function FactionCard({ faction, onDelete, onEdit, universeMeta = {} }: FactionCardProps) {
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -27,6 +28,15 @@ export function FactionCard({ faction, onDelete, universeMeta = {} }: FactionCar
         </div>
         <div className="flex items-center gap-2">
           <CanonBadge status={faction.canon_status} />
+          {onEdit && (
+            <button
+              onClick={() => onEdit(faction)}
+              aria-label={`Edit faction ${faction.name}`}
+              className="text-gray-600 hover:text-[#c9a84c] transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100 p-1"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536M4 20h4l10.5-10.5a2.5 2.5 0 00-3.536-3.536L4 16.464V20z" /></svg>
+            </button>
+          )}
           {onDelete && (
             <button
               onClick={() => onDelete(faction.id)}

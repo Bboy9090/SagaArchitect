@@ -32,16 +32,23 @@ interface ArcsPageProps {
 export default function ArcsPage({ params }: ArcsPageProps) {
   const { id } = use(params);
   // Local projects: this browser. Cloud projects: the cloud database.
-  const { items: arcs, loading, loadError, actionError, add, remove, addGenerated, generationContext } = useCanonSection(id, 'arcs');
+  const { items: arcs, loading, loadError, actionError, add, update, remove, addGenerated, generationContext } = useCanonSection(id, 'arcs');
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<StoryArc | null>(null);
   const [selectedArcType, setSelectedArcType] = useState<ArcType>('hero');
 
   const handleDelete = (arcId: string) => { void remove(arcId); };
 
   const handleSave = async (data: Omit<StoryArc, 'id'>) => {
     if (await add({ ...data, id: crypto.randomUUID() })) setShowForm(false);
+  };
+
+  // Edit in place: form output is merged over the original so fields the form does not show are kept.
+  const handleEditSave = async (data: Omit<StoryArc, 'id'>) => {
+    if (!editing) return;
+    if (await update({ ...editing, ...data, id: editing.id })) setEditing(null);
   };
 
   const handleGenerate = async (arcType: ArcType) => {
@@ -87,7 +94,7 @@ export default function ArcsPage({ params }: ArcsPageProps) {
           </Button>
         )}
       />
-      {actionError && <LoadErrorBanner message={actionError} />}
+      {actionError && <LoadErrorBanner message={actionError} note="Nothing was changed." />}
       <GenerationErrorBanner message={genError} onDismiss={() => setGenError('')} />
 
       <div className="px-6 py-6">
@@ -128,7 +135,7 @@ export default function ArcsPage({ params }: ArcsPageProps) {
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {arcs.map(arc => (
-                <ArcCard key={arc.id} arc={arc} onDelete={handleDelete} />
+                <ArcCard key={arc.id} arc={arc} onDelete={handleDelete} onEdit={setEditing} />
               ))}
             </div>
           </>
@@ -142,6 +149,18 @@ export default function ArcsPage({ params }: ArcsPageProps) {
           onSave={handleSave}
           onCancel={() => setShowForm(false)}
         />
+      </Modal>
+
+      <Modal open={editing !== null} onClose={() => setEditing(null)} title="Edit Story Arc" size="xl">
+        {editing && (
+          <ArcForm
+            key={editing.id}
+            universeId={id}
+            initial={editing}
+            onSave={handleEditSave}
+            onCancel={() => setEditing(null)}
+          />
+        )}
       </Modal>
     </Navigation>
   );

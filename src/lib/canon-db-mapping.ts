@@ -77,7 +77,7 @@ const status = (v: unknown): CanonStatus => {
 };
 
 /** Columns to write for one canon entry (without id, project, version or timestamps). */
-export function canonEntryToRow(kind: CanonKind, e: Input): Record<string, unknown> {
+export function canonEntryToRow(kind: CanonKind, e: Input, opts: { existingArcType?: string } = {}): Record<string, unknown> {
   switch (kind) {
     case 'factions':
       return { name: req(e.name, 'name'), type: str(e.type, 100), ideology: str(e.ideology), leader: str(e.leader, 255), resources: str(e.resources), allies: refs(e.allies, 'allies'), enemies: refs(e.enemies, 'enemies'), territory: str(e.territory), internalConflict: str(e.internal_conflict), objective: str(e.objective), symbol: str(e.symbol, 100), canonStatus: status(e.canon_status) };
@@ -87,7 +87,9 @@ export function canonEntryToRow(kind: CanonKind, e: Input): Record<string, unkno
       return { title: req(e.title, 'title'), eraMarker: str(e.era_marker, 100), summary: str(e.summary), affectedCharacters: refs(e.affected_characters, 'affected_characters'), affectedFactions: refs(e.affected_factions, 'affected_factions'), affectedLocations: refs(e.affected_locations, 'affected_locations'), consequences: str(e.consequences), hiddenTruths: str(e.hidden_truths), canonStatus: status(e.canon_status) };
     case 'arcs': {
       const type = typeof e.type === 'string' ? e.type : '';
-      if (!(ARC_TYPES as readonly string[]).includes(type)) throw new CanonEntryError(`type must be one of ${ARC_TYPES.join(', ')}`);
+      // An update may keep the arc's stored type even if it predates the current list (e.g. imported data).
+      const keepsStoredType = opts.existingArcType !== undefined && type === opts.existingArcType;
+      if (!keepsStoredType && !(ARC_TYPES as readonly string[]).includes(type)) throw new CanonEntryError(`type must be one of ${ARC_TYPES.join(', ')}`);
       return { title: req(e.title, 'title'), type, summary: str(e.summary), startPoint: str(e.start_point), endPoint: str(e.end_point), involvedCharacters: refs(e.involved_characters, 'involved_characters'), involvedFactions: refs(e.involved_factions, 'involved_factions'), themes: refs(e.themes, 'themes'), turningPoints: refs(e.turning_points, 'turning_points'), canonStatus: status(e.canon_status) };
     }
     case 'lore':

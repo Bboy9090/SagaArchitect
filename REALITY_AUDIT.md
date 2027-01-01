@@ -16,6 +16,21 @@
 
 ---
 
+## Edit canon entries in place (web app) — branch `feat/canon-edit-in-place-20261226`
+
+**Audited:** 2026-12-26 · Chromium 158 on Linux · local PostgreSQL 16 (all migrations, synthetic rows)
+
+| Item | Classification before → after | Evidence |
+|---|---|---|
+| Factions, timeline events, story arcs and lore rules could only be added or deleted, not edited (local and cloud) | MISSING → REAL — INTEGRATION TESTED | `tests/e2e/canon-edit-in-place.e2e.mjs` 13/13: Edit opens a prefilled form; cloud saves update the same row (version + 1, history "update", no duplicate, survives reload); local saves update the same entry in this browser |
+| Editing could lose fields the form does not show (faction symbol, hidden truths, turning points) | — → REAL — INTEGRATION TESTED | form output is merged over the original; e2e: faction `symbol` kept (cloud and local) |
+| Arcs with a stored type outside the current list (e.g. imported `main`) could not be saved at all | INVALID → REAL — INTEGRATION TESTED / AUTOMATED TESTED | update may keep the stored type; new types still validated (`tests/canon-entry-mapping.test.mjs`) |
+| Failed save/delete banner said "nothing was deleted" | MISLEADING → REAL — INTEGRATION TESTED | now "Nothing was changed."; e2e (simulated HTTP 500): form stays open, row unchanged |
+
+Regression: cloud-canon-editing 17/17, generation-truth 13/13, db-loaders-truth 14/14, Node 95, enterprise 88.
+
+**Not changed / still open:** editing locations (no locations page; overview lists them) and characters in place; Writing Room stories remain browser-local for cloud projects; migration 0008 not applied to staging/production.
+
 ## Cloud canon editing (web app) — branch `feat/cloud-canon-editing-20261226`
 
 **Audited:** 2026-12-26 · Chromium 158 on Linux · local PostgreSQL 16 (all repo migrations incl. 0008, synthetic rows) · AI provider = local test fixture (`tests/e2e/mock_provider.js`), no paid API
