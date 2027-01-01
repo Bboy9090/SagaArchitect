@@ -1,6 +1,6 @@
 // Truthful AI generation: generated canon is saved only when it is live provider output, it is
 // appended (never replaces existing canon), cloud projects send their cloud canon as context, and
-// cloud projects see factions/lore/timeline/arcs/story map read-only instead of being redirected.
+// cloud projects open factions/lore/timeline/arcs/story map from the cloud canon instead of being redirected.
 // Synthetic data only. Real PostgreSQL; the "live" provider is the local OpenAI-compatible test
 // fixture (tests/e2e/mock_provider.js), never a paid API.
 // Setup: PostgreSQL 16 on 127.0.0.1:5433 db gen_test, `npx drizzle-kit migrate`,
@@ -77,29 +77,22 @@ if (MODE === 'live') {
   await page.screenshot({ path: path.join(OUT, 'cloud-characters-generated.png') });
   await page.close();
 
-  // Cloud canon pages: read-only, not redirected.
+  // Cloud canon pages: the cloud canon is shown (no redirect) and can be edited (see cloud-canon-editing.e2e.mjs).
   for (const [p, text] of [['factions', 'Iron Market'], ['lore', 'Ash never settles'], ['timeline', 'The Long Burn'], ['arcs', 'Sister Search']]) {
     page = await open(cloud, `/universe/${P}/${p}`);
     await page.waitForSelector(`text=${text}`, { timeout: 120000 }).catch(() => {});
-    const shown = await page.isVisible(`text=${text}`);
-    const notice = await page.isVisible('[data-testid=cloud-read-only]');
-    const editable = await page.getByRole('button', { name: /Generate|\+ Add/ }).count();
-    ok(`cloud ${p}: cloud canon shown read-only (no redirect, no edit/generate controls)`, page.url().includes(`/${p}`) && shown && notice && editable === 0, `url=${page.url()} shown=${shown} notice=${notice} controls=${editable}`);
-    if (p === 'factions') await page.screenshot({ path: path.join(OUT, 'cloud-factions-read-only.png') });
+    ok(`cloud ${p}: cloud canon shown (no redirect)`, page.url().includes(`/${p}`) && await page.isVisible(`text=${text}`), `url=${page.url()}`);
     await page.close();
   }
   page = await open(cloud, `/universe/${P}/storymap`);
-  await page.waitForSelector('[data-testid=cloud-read-only]', { timeout: 120000 }).catch(() => {});
-  ok('cloud story map: opens read-only (no redirect)', page.url().includes('/storymap') && await page.isVisible('[data-testid=cloud-read-only]'));
+  await page.waitForTimeout(3000);
+  ok('cloud story map: opens (no redirect)', page.url().includes('/storymap'));
   await page.close();
 
   page = await open(cloud, `/universe/${P}`);
   await page.waitForSelector('text=Cloud Canon Saga', { timeout: 120000 });
   const facTitle = page.getByText('Factions (1)', { exact: true });
   ok('cloud overview: faction count comes from the cloud canon (1, not a false 0)', await facTitle.isVisible().catch(() => false));
-  await facTitle.click();
-  const facBtn = page.getByRole('button', { name: '✨ Generate', exact: true }).first();
-  ok('cloud overview: local-only faction generation is disabled', await facBtn.isDisabled());
   await page.close();
 
   // Local factions: appended, existing kept.

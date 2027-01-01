@@ -1,7 +1,6 @@
 'use client';
 
-import { useState, useEffect, use } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, use } from 'react';
 import { Navigation } from '@/components/layout/Navigation';
 import { Header } from '@/components/layout/Header';
 import { FactionCard } from '@/components/faction/FactionCard';
@@ -9,13 +8,11 @@ import { FactionForm } from '@/components/faction/FactionForm';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Spinner } from '@/components/ui/Spinner';
-import { getFactions, saveFaction, deleteFaction, saveFactions, getUniverseById } from '@/lib/storage';
 import type { Faction } from '@/lib/types';
-import { resolveCanonAccess } from '@/lib/canon-access';
-import { CloudReadOnlyNotice } from '@/components/ui/CloudReadOnlyNotice';
+import { useCanonSection } from '@/lib/use-canon-section';
 import { LoadErrorBanner } from '@/components/ui/LoadErrorBanner';
 import { GenerationErrorBanner, generationErrorMessage } from '@/components/ui/GenerationErrorBanner';
-import { requestGeneration, pickArray, appendGenerated } from '@/lib/generation-client';
+import { requestGeneration, pickArray } from '@/lib/generation-client';
 
 interface FactionsPageProps {
   params: Promise<{ id: string }>;
@@ -23,54 +20,29 @@ interface FactionsPageProps {
 
 export default function FactionsPage({ params }: FactionsPageProps) {
   const { id } = use(params);
-  const router = useRouter();
-  const [cloudError, setCloudError] = useState('');
-  // Cloud projects: sections are shown read-only from the cloud canon.
-  const [readOnly, setReadOnly] = useState(false);
-  const [factions, setFactions] = useState<Faction[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Local projects: this browser. Cloud projects: the cloud database.
+  const { items: factions, loading, loadError, actionError, add, remove, addGenerated, generationContext } = useCanonSection(id, 'factions');
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState('');
   const [showForm, setShowForm] = useState(false);
 
-  useEffect(() => {
-    const timer = setTimeout(async () => {
-      const access = await resolveCanonAccess(id);
-      if (access.kind === 'missing') { router.push('/dashboard'); return; }
-      if (access.kind === 'error') { setCloudError(access.message); setLoading(false); return; }
-      if (access.kind === 'cloud') { setReadOnly(true); setFactions(access.canon.factions); setLoading(false); return; }
-      setFactions(getFactions(id));
-      setLoading(false);
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [id, router]);
+  const handleDelete = (factionId: string) => { void remove(factionId); };
 
-  const handleDelete = (factionId: string) => {
-    deleteFaction(id, factionId);
-    setFactions(prev => prev.filter(f => f.id !== factionId));
-  };
-
-  const handleSave = (data: Omit<Faction, 'id'>) => {
-    const faction: Faction = { ...data, id: crypto.randomUUID() };
-    saveFaction(faction);
-    setFactions(prev => [...prev, faction]);
-    setShowForm(false);
+  const handleSave = async (data: Omit<Faction, 'id'>) => {
+    if (await add({ ...data, id: crypto.randomUUID() })) setShowForm(false);
   };
 
   const handleGenerate = async () => {
     setGenerating(true);
     setGenError('');
     try {
-      const universe = getUniverseById(id);
       const generated = await requestGeneration(
         '/api/generate/factions',
-        { universe },
+        await generationContext(),
         pickArray<Omit<Faction, 'id' | 'universe_id'>>('factions'),
         'factions',
       );
-      const newFactions: Faction[] = generated.map(f => ({ ...f, id: crypto.randomUUID(), universe_id: id }));
-      saveFactions(id, appendGenerated(getFactions(id), newFactions));
-      setFactions(prev => appendGenerated(prev, newFactions));
+      await addGenerated(generated.map(f => ({ ...f, id: crypto.randomUUID(), universe_id: id })));
     } catch (err) {
       setGenError(generationErrorMessage(err));
     } finally {
@@ -86,9 +58,9 @@ export default function FactionsPage({ params }: FactionsPageProps) {
     </Navigation>
   );
 
-  if (cloudError) return (
+  if (loadError) return (
     <Navigation>
-      <LoadErrorBanner message={cloudError} />
+      <LoadErrorBanner message={loadError} />
     </Navigation>
   );
 
@@ -97,7 +69,7 @@ export default function FactionsPage({ params }: FactionsPageProps) {
       <Header
         title="Faction Builder"
         subtitle={`${factions.length} faction${factions.length !== 1 ? 's' : ''} shaping this world`}
-        actions={readOnly ? undefined : (
+        actions={(
           <div className="flex gap-2">
             <Button variant="ghost" size="sm" loading={generating} onClick={handleGenerate}>
               ✨ Generate Factions
@@ -108,7 +80,7 @@ export default function FactionsPage({ params }: FactionsPageProps) {
           </div>
         )}
       />
-      {readOnly && <CloudReadOnlyNotice section="Factions" />}
+      {actionError && <LoadErrorBanner message={actionError} />}
       <GenerationErrorBanner message={genError} onDismiss={() => setGenError('')} />
 
       <div className="px-6 py-6">
@@ -117,15 +89,15 @@ export default function FactionsPage({ params }: FactionsPageProps) {
             <div className="text-5xl mb-4">🏛️</div>
             <h3 className="text-xl font-bold text-white mb-2">No Factions Yet</h3>
             <p className="text-gray-500 mb-6">Power vacuums invite factions. Who will rise to fill them?</p>
-            {!readOnly && <div className="flex items-center justify-center gap-3">
+            <div className="flex items-center justify-center gap-3">
               <Button variant="gold" onClick={() => setShowForm(true)}>+ Add Manually</Button>
               <Button variant="secondary" loading={generating} onClick={handleGenerate}>✨ Generate with AI</Button>
-            </div>}
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {factions.map(faction => (
-              <FactionCard key={faction.id} faction={faction} onDelete={readOnly ? undefined : handleDelete} />
+              <FactionCard key={faction.id} faction={faction} onDelete={handleDelete} />
             ))}
           </div>
         )}

@@ -43,7 +43,16 @@ const calls = [];
       return reply(JSON.stringify({ characters: [1, 2].map(i => ({ name: `Fixture Character ${i}`, title: 'Fixture', role: 'supporting', motivations: 'm', fears: 'f', powers: 'p', weaknesses: 'w', arc_potential: 'a', status: 'alive', canon_status: 'draft', relationships: [] })) }));
     }
     if (prompt.includes('compelling factions')) {
-      return reply(JSON.stringify({ factions: [{ name: 'Fixture Faction', type: 'guild', ideology: 'fixture', goals: 'g', resources: 'r', leader: 'l', allies: [], enemies: [], secrets: 's', canon_status: 'draft' }] }));
+      return reply(JSON.stringify({ factions: [{ name: 'Fixture Faction', type: 'guild', ideology: 'fixture', goals: 'g', resources: 'r', leader: 'l', allies: ['Iron Market'], enemies: ['The Ash Storm'], secrets: 's', canon_status: 'draft' }] }));
+    }
+    if (prompt.includes('generate 8 historical timeline events')) {
+      return reply(JSON.stringify({ events: [{ title: 'Fixture Event', era_marker: 'Year 9', summary: 's', affected_characters: ['Kai Jax'], affected_factions: ['Iron Market'], affected_locations: ['Ashblock Heights'], consequences: 'c', canon_status: 'draft' }] }));
+    }
+    if (prompt.includes('generate 6 compelling locations')) {
+      return reply(JSON.stringify({ locations: [{ name: 'Fixture Location', type: 'ruin', region: 'r', description: 'd', strategic_value: 'v', mythic_importance: 'm', canon_status: 'draft' }] }));
+    }
+    if (prompt.includes('"arc" field')) {
+      return reply(JSON.stringify({ arc: { title: 'Fixture Arc', type: 'hero', summary: 's', start_point: 'a', end_point: 'b', involved_characters: ['Kai Jax'], involved_factions: ['Iron Market'], themes: ['loss'], turning_points: ['the fall'], canon_status: 'draft' } }));
     }
     reply(JSON.stringify({ title: 'Mock Title', format: 'scene', content: 'MOCK STORY', featured_characters: [], featured_factions: [], featured_locations: [] }));
   });

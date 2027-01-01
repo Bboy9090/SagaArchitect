@@ -16,6 +16,24 @@
 
 ---
 
+## Cloud canon editing (web app) — branch `feat/cloud-canon-editing-20261226`
+
+**Audited:** 2026-12-26 · Chromium 158 on Linux · local PostgreSQL 16 (all repo migrations incl. 0008, synthetic rows) · AI provider = local test fixture (`tests/e2e/mock_provider.js`), no paid API
+
+| Item | Classification before → after | Evidence |
+|---|---|---|
+| Factions, lore rules, timeline events, story arcs and locations of cloud projects could not be added, deleted or generated (read-only) | MISSING → REAL — INTEGRATION TESTED | `tests/e2e/cloud-canon-editing.e2e.mjs` 17/17: form add → Postgres row (survives reload), delete → row gone, generate → appended rows, version history rows written |
+| Canon reference columns (allies, enemies, affected_*, involved_*, applies_to, featured_*) were `uuid[]` while the app records references by **name** — cloud saves of names would fail | INVALID → REAL — INTEGRATION TESTED | migration `0008_canon_reference_text` (uuid[] → text[]); verified on PostgreSQL 16 with existing uuid values kept (`{4444…}` → text `{4444…}`); e2e: names stored exactly |
+| Local → cloud import silently **dropped** every name reference (kept only ids it could remap) | INVALID (data loss) → REAL — AUTOMATED TESTED (static) | `tests/canon-entry-mapping.test.mjs`; ids are remapped, names kept |
+| Backup restore rejected any non-id reference | INVALID → REAL — AUTOMATED TESTED | `tests/enterprise-foundation-sprint-5.test.ts` new case fails on the previous code, passes now; ids outside the backup still rejected |
+| Save/delete API: validation, ownership | — → REAL — INTEGRATION TESTED | e2e: 400 with reason (bad arc type, empty name), 404 unknown section, 403 other owner's project, 400 updating another project's entry by id, 404 deleting it; rows unchanged |
+| Failed cloud delete | — → REAL — INTEGRATION TESTED | Playwright-routed HTTP 500 (labelled simulation): error shown, entry kept on screen and in Postgres |
+| Delete buttons had no accessible name | INVALID (a11y) → REAL — INTEGRATION TESTED | `aria-label="Delete faction …"` etc., used by the e2e |
+
+CI-equivalent run on this branch (local PostgreSQL 16, `APP_ENV=test`): `drizzle-kit push`, staging deployment migration script, build, `verify-auth-ownership.js`, `verify-canon-scan.js`, `verify-history-restore.js`, `verify-project-restore.js`, `npm run test:smoke`, `npm run test:enterprise` (88) — all pass. Earlier suites re-run: generation-truth live 13/13 and no-provider 7/7, db-loaders-truth 14/14.
+
+**Not changed / still open:** editing existing entries in place (add/delete/generate only, as in local mode); migration not yet applied to staging/production databases; Writing Room stories remain browser-local for cloud projects; live OpenAI/Gemini runs of the canon generators.
+
 ## Truthful AI generation and cloud canon pages (web app) — branch `fix/truthful-generation-20261225`
 
 **Audited:** 2026-12-25 · Chromium 158 on Linux · local PostgreSQL 16 (repo migrations, synthetic rows) · "live" provider = local OpenAI-compatible test fixture (`tests/e2e/mock_provider.js`), no paid API
