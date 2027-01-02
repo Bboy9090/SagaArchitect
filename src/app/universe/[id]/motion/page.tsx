@@ -56,7 +56,10 @@ export default function MotionComicPage({ params }: MotionComicPageProps) {
   const [project, setProject] = useState<Universe | null>(null);
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [sceneId, setSceneId] = useState('');
-  const [panels, setPanels] = useState<StoryboardPanel[]>([]);
+  // Panels are stored with the scene they were loaded for. For any other scene (switching, a
+  // failed load) they count as empty, so a timeline is never built from another scene's panels.
+  const [loadedPanels, setLoadedPanels] = useState<{ sceneId: string; panels: StoryboardPanel[] }>({ sceneId: '', panels: [] });
+  const panels = loadedPanels.sceneId === sceneId ? loadedPanels.panels : [];
   const [assets, setAssets] = useState<ProjectAsset[]>([]);
   const [timeline, setTimeline] = useState<PhoenixVideoTimeline | null>(null);
   const [selectedTrackId, setSelectedTrackId] = useState('');
@@ -84,8 +87,8 @@ export default function MotionComicPage({ params }: MotionComicPageProps) {
           const firstScene = loadedScenes[0]?.id || '';
           setSceneId(firstScene);
           if (firstScene) {
-            const loadedPanels = isDbMode() ? await dbGetStoryboardPanels(firstScene) : getStoryboardPanels(firstScene);
-            setPanels(loadedPanels);
+            const firstPanels = isDbMode() ? await dbGetStoryboardPanels(firstScene) : getStoryboardPanels(firstScene);
+            if (!cancelled) setLoadedPanels({ sceneId: firstScene, panels: firstPanels });
           }
         } catch (err) {
           if (!cancelled) setLoadError(loadErrorMessage(err));
@@ -111,10 +114,11 @@ export default function MotionComicPage({ params }: MotionComicPageProps) {
     let cancelled = false;
     void (async () => {
       try {
-        const loadedPanels = isDbMode() ? await dbGetStoryboardPanels(sceneId) : getStoryboardPanels(sceneId);
-        if (!cancelled) setPanels(loadedPanels);
+        const scenePanels = isDbMode() ? await dbGetStoryboardPanels(sceneId) : getStoryboardPanels(sceneId);
+        if (!cancelled) setLoadedPanels({ sceneId, panels: scenePanels });
       } catch (err) {
-        if (!cancelled) setLoadError(loadErrorMessage(err));
+        // Nothing loaded for this scene: drop any previous scene's panels so they cannot be used.
+        if (!cancelled) { setLoadedPanels({ sceneId: '', panels: [] }); setLoadError(loadErrorMessage(err)); }
       }
     })();
     return () => { cancelled = true; };
