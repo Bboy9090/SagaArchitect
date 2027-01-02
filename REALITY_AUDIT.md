@@ -16,6 +16,20 @@
 
 ---
 
+## Locations page, story editing, cloud demo (web app) — branch `feat/locations-story-edit-20261226`
+
+**Audited:** 2026-12-26 · Chromium 158 on Linux · local PostgreSQL 16 (all migrations, synthetic rows) · AI provider = local test fixture
+
+| Item | Classification before → after | Evidence |
+|---|---|---|
+| Locations had no page: no add, edit or delete (only an overview list and Generate) | MISSING → REAL — INTEGRATION TESTED | `tests/e2e/locations-story-demo.e2e.mjs`: cloud add/edit (same row, version + 1, unseen field kept)/delete/generate; local add + edit in this browser |
+| A saved AI story's title and text could not be edited | MISSING → REAL — INTEGRATION TESTED | edit updates the same `generated_stories` row; failed save (simulated HTTP 500) shown, row unchanged |
+| Cloud "Explore the Demo Studio" **always failed** (demo project id `demo-ashen-veil-001` is not a UUID — Postgres rejects it) and the error went only to the console; the page then opened a project that did not exist. Only characters were ever sent to the cloud | INVALID → REAL — INTEGRATION TESTED | Postgres: `invalid input syntax for type uuid: "demo-ashen-veil-001"`. Now: server-created project + whole demo canon (5 factions, 8 characters, 8 locations, 10 events, 3 arcs, 5 lore rules) with remapped ids (`tests/demo-cloud.test.mjs`); failure shown ("Nothing was created" / "only partly loaded"), no navigation |
+
+Regression on this branch: cloud-stories-character-edit 15/15, canon-edit-in-place 13/13, cloud-canon-editing 17/17, generation-truth 13/13, db-loaders-truth 14/14, Node 97, enterprise 88.
+
+**Not changed / still open:** migration 0008 not applied to staging/production; live OpenAI/Gemini runs of the generators; non-Chromium browsers.
+
 ## Cloud AI drafts and character editing (web app) — branch `feat/cloud-stories-character-edit-20261226`
 
 **Audited:** 2026-12-26 · Chromium 158 on Linux · local PostgreSQL 16 (all migrations, synthetic rows) · AI provider = local test fixture

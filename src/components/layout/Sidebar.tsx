@@ -39,6 +39,7 @@ export function Sidebar() {
     { href: `/universe/${universeId}/characters`, label: 'Characters', icon: '👤' },
     { href: `/universe/${universeId}/scenes`, label: 'Scenes', icon: '🎬' },
     { href: `/universe/${universeId}/factions`, label: 'Factions', icon: '🏛️' },
+    { href: `/universe/${universeId}/locations`, label: 'Locations', icon: '📍' },
     { href: `/universe/${universeId}/timeline`, label: 'Timeline', icon: '⏳' },
     { href: `/universe/${universeId}/arcs`, label: 'Story Arcs', icon: '⌁' },
     { href: `/universe/${universeId}/lore`, label: 'World Bible', icon: '◈' },
