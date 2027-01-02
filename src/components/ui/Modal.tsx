@@ -34,12 +34,13 @@ export function Modal({ open, onClose, title, children, size = 'md' }: ModalProp
         className="absolute inset-0 bg-black/70 backdrop-blur-sm"
         onClick={onClose}
       />
-      <div className={`relative w-full ${sizeClasses[size]} bg-[#0f0f1a] border border-[#c9a84c]/30 rounded-lg shadow-[0_0_40px_rgba(201,168,76,0.15)] max-h-[90vh] overflow-hidden flex flex-col`}>
+      <div role="dialog" aria-modal="true" aria-label={title} className={`relative w-full ${sizeClasses[size]} bg-[#0f0f1a] border border-[#c9a84c]/30 rounded-lg shadow-[0_0_40px_rgba(201,168,76,0.15)] max-h-[90vh] overflow-hidden flex flex-col`}>
         {title && (
           <div className="flex items-center justify-between p-4 border-b border-[#c9a84c]/20">
             <h2 className="text-lg font-bold text-white">{title}</h2>
             <button
               onClick={onClose}
+              aria-label="Close"
               className="text-gray-400 hover:text-white transition-colors p-1 rounded hover:bg-white/10"
             >
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">

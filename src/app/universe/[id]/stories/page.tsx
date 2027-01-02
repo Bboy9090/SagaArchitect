@@ -9,7 +9,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { Card } from '@/components/ui/Card';
 import { WritingRoom } from '@/components/writing/WritingRoom';
 import { isDbMode } from '@/lib/storage-mode';
-import { dbGetCanon, dbGetProject } from '@/lib/db-client';
+import { dbDeleteStory, dbGetCanon, dbGetProject, dbGetStories, dbSaveStory } from '@/lib/db-client';
 import {
   getUniverseById, getFactions, getCharacters, getLocations,
   getTimeline, getArcs, getLoreRules,
@@ -78,6 +78,7 @@ export default function StoriesPage({ params }: StoriesPageProps) {
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [selectedFormat, setSelectedFormat] = useState<StoryFormat>('opening_chapter');
   const [focusPrompt, setFocusPrompt] = useState('');
   const [activeStory, setActiveStory] = useState<GeneratedStory | null>(null);
@@ -91,12 +92,16 @@ export default function StoriesPage({ params }: StoriesPageProps) {
       catch (err) { setLoadError(loadErrorMessage(err)); setLoading(false); return; }
       if (!u) { router.push('/dashboard'); return; }
       setUniverse(u);
-      setStories(getStories(id));
 
       let canon = localCanon(id);
       if (isDbMode()) {
-        try { canon = await dbGetCanon(id); }
-        catch (err) { setLoadError(loadErrorMessage(err)); }
+        // Cloud projects: saved drafts and canon come from the database.
+        const problems: string[] = [];
+        try { setStories(await dbGetStories(id)); } catch (err) { problems.push(loadErrorMessage(err)); }
+        try { canon = await dbGetCanon(id); } catch (err) { problems.push(loadErrorMessage(err)); }
+        setLoadError(problems.join('; '));
+      } else {
+        setStories(getStories(id));
       }
       setCanonRichness(getCanonBlockStats(buildCanonBlock({ universe: u, ...canon })));
       setLoading(false);
@@ -135,9 +140,9 @@ export default function StoriesPage({ params }: StoriesPageProps) {
         featured_locations: generated.featured_locations ?? [],
         created_at: new Date().toISOString(),
       };
-      saveStory(story);
-      setStories(prev => [story, ...prev]);
-      setActiveStory(story);
+      const stored = isDbMode() ? await dbSaveStory(id, story) : (saveStory(story), story);
+      setStories(prev => [stored, ...prev]);
+      setActiveStory(stored);
     } catch (err) {
       setGenError(generationErrorMessage(err));
     } finally {
@@ -145,11 +150,17 @@ export default function StoriesPage({ params }: StoriesPageProps) {
     }
   };
 
-  const handleDelete = (storyId: string) => {
+  const handleDelete = async (storyId: string) => {
     if (!confirm('Delete this story?')) return;
-    deleteStory(id, storyId);
-    setStories(prev => prev.filter(s => s.id !== storyId));
-    if (activeStory?.id === storyId) setActiveStory(null);
+    setActionError('');
+    try {
+      if (isDbMode()) await dbDeleteStory(id, storyId);
+      else deleteStory(id, storyId);
+      setStories(prev => prev.filter(s => s.id !== storyId));
+      if (activeStory?.id === storyId) setActiveStory(null);
+    } catch (err) {
+      setActionError(loadErrorMessage(err));
+    }
   };
 
   if (loading) return (
@@ -180,6 +191,7 @@ export default function StoriesPage({ params }: StoriesPageProps) {
         }
       />
       {loadError && <LoadErrorBanner message={loadError} />}
+      {actionError && <LoadErrorBanner message={actionError} note="Nothing was changed." />}
       <GenerationErrorBanner message={genError} onDismiss={() => setGenError('')} />
 
       {workspace === 'writing' ? <WritingRoom universe={universe} /> : (
@@ -297,6 +309,7 @@ export default function StoriesPage({ params }: StoriesPageProps) {
                     variant="ghost"
                     size="sm"
                     onClick={() => handleDelete(activeStory.id)}
+                    aria-label={`Delete story ${activeStory.title}`}
                   >
                     🗑
                   </Button>

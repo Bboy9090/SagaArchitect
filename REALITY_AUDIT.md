@@ -16,6 +16,24 @@
 
 ---
 
+## Cloud AI drafts and character editing (web app) — branch `feat/cloud-stories-character-edit-20261226`
+
+**Audited:** 2026-12-26 · Chromium 158 on Linux · local PostgreSQL 16 (all migrations, synthetic rows) · AI provider = local test fixture
+
+| Item | Classification before → after | Evidence |
+|---|---|---|
+| AI Draft Generator stories of cloud projects were saved only in this browser (lost on another device), although the `generated_stories` table, backup and import already existed | MISLEADING / PARTIAL → REAL — INTEGRATION TESTED | `tests/e2e/cloud-stories-character-edit.e2e.mjs` 15/15: generated draft → `generated_stories` row + history; listed after reload with nothing in local storage; delete removes the row |
+| Story list/delete failures | — → REAL — INTEGRATION TESTED | simulated HTTP 500: list outage shown; failed delete shown, row kept |
+| Stories API validation / ownership | — → REAL — INTEGRATION TESTED | 400 empty content, 400 unknown format, 403 another owner's project |
+| Characters could only be added or deleted | MISSING → REAL — INTEGRATION TESTED | Edit updates the same row (cloud) / entry (local); relationships, appearance and faction kept |
+| An edit could erase fields when a form returned `undefined` | — → REAL — AUTOMATED TESTED | `mergeEdit` keeps originals for undefined values (`tests/merge-edit.test.mjs`), used by all edit forms |
+| Modal had no dialog semantics; close button unlabeled | INVALID (a11y) → REAL — INTEGRATION TESTED | `role="dialog"`, `aria-modal`, `aria-label`; e2e waits on it |
+| canon-edit-in-place e2e: lore check could pass/fail by timing (waited on text that also matched the open form) | test defect → fixed | waits for the dialog to close and expands the rule; 13/13 on two consecutive runs |
+
+Regression on this branch: cloud-canon-editing 17/17, generation-truth 13/13, db-loaders-truth 14/14, Node 96, enterprise 88.
+
+**Not changed / still open:** editing locations in place; editing a saved story's text; migration 0008 not applied to staging/production; live OpenAI/Gemini runs.
+
 ## Edit canon entries in place (web app) — branch `feat/canon-edit-in-place-20261226`
 
 **Audited:** 2026-12-26 · Chromium 158 on Linux · local PostgreSQL 16 (all migrations, synthetic rows)

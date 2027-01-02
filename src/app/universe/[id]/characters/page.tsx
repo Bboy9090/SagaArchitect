@@ -18,6 +18,7 @@ import { dbGetCanon, dbGetCharacters, dbGetProject, dbSaveCharacter, dbDeleteCha
 import { LoadErrorBanner, loadErrorMessage } from '@/components/ui/LoadErrorBanner';
 import { GenerationErrorBanner, generationErrorMessage } from '@/components/ui/GenerationErrorBanner';
 import { requestGeneration, pickArray, appendGenerated } from '@/lib/generation-client';
+import { mergeEdit } from '@/lib/merge-edit';
 
 interface CharactersPageProps {
   params: Promise<{ id: string }>;
@@ -27,6 +28,8 @@ export default function CharactersPage({ params }: CharactersPageProps) {
   const { id } = use(params);
   const [loadError, setLoadError] = useState('');
   const [genError, setGenError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [editing, setEditing] = useState<Character | null>(null);
   const router = useRouter();
   const [characters, setCharacters] = useState<Character[]>([]);
   const [loading, setLoading] = useState(true);
@@ -68,7 +71,7 @@ export default function CharactersPage({ params }: CharactersPageProps) {
       }
       setCharacters(prev => prev.filter(c => c.id !== charId));
     } catch (err) {
-      setLoadError(loadErrorMessage(err));
+      setActionError(loadErrorMessage(err));
     }
   };
 
@@ -83,7 +86,23 @@ export default function CharactersPage({ params }: CharactersPageProps) {
       setCharacters(prev => [...prev, character]);
       setShowForm(false);
     } catch (err) {
-      setLoadError(loadErrorMessage(err));
+      setActionError(loadErrorMessage(err));
+    }
+  };
+
+  // Edit in place: form output is merged over the original so fields the form does not show
+  // (relationships, appearance, speech style, faction) are kept.
+  const handleEditSave = async (data: Omit<Character, 'id'>) => {
+    if (!editing) return;
+    const updated: Character = mergeEdit(editing, data);
+    setActionError('');
+    try {
+      if (isDbMode()) await dbSaveCharacter(id, updated);
+      else saveCharacter(updated);
+      setCharacters(prev => prev.map(c => (c.id === updated.id ? updated : c)));
+      setEditing(null);
+    } catch (err) {
+      setActionError(loadErrorMessage(err));
     }
   };
 
@@ -151,6 +170,7 @@ export default function CharactersPage({ params }: CharactersPageProps) {
         }
       />
       {loadError && <LoadErrorBanner message={loadError} />}
+      {actionError && <LoadErrorBanner message={actionError} note="Nothing was changed." />}
       <GenerationErrorBanner message={genError} onDismiss={() => setGenError('')} />
 
       <div className="px-6 py-6">
@@ -167,7 +187,7 @@ export default function CharactersPage({ params }: CharactersPageProps) {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {characters.map(char => (
-              <CharacterCard key={char.id} character={char} onDelete={handleDelete} />
+              <CharacterCard key={char.id} character={char} onDelete={handleDelete} onEdit={setEditing} />
             ))}
           </div>
         )}
@@ -179,6 +199,18 @@ export default function CharactersPage({ params }: CharactersPageProps) {
           onSave={handleSave}
           onCancel={() => setShowForm(false)}
         />
+      </Modal>
+
+      <Modal open={editing !== null} onClose={() => setEditing(null)} title="Edit Character" size="lg">
+        {editing && (
+          <CharacterForm
+            key={editing.id}
+            universeId={id}
+            initial={editing}
+            onSave={handleEditSave}
+            onCancel={() => setEditing(null)}
+          />
+        )}
       </Modal>
     </Navigation>
   );

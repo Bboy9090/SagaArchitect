@@ -13,6 +13,7 @@ import { useCanonSection } from '@/lib/use-canon-section';
 import { LoadErrorBanner } from '@/components/ui/LoadErrorBanner';
 import { GenerationErrorBanner, generationErrorMessage } from '@/components/ui/GenerationErrorBanner';
 import { requestGeneration, pickObject } from '@/lib/generation-client';
+import { mergeEdit } from '@/lib/merge-edit';
 
 const ARC_TYPE_CARDS: { type: ArcType; label: string; icon: string; desc: string }[] = [
   { type: 'trilogy', label: 'Trilogy Arc', icon: '📚', desc: 'Three-part saga spanning a complete world transformation' },
@@ -48,7 +49,7 @@ export default function ArcsPage({ params }: ArcsPageProps) {
   // Edit in place: form output is merged over the original so fields the form does not show are kept.
   const handleEditSave = async (data: Omit<StoryArc, 'id'>) => {
     if (!editing) return;
-    if (await update({ ...editing, ...data, id: editing.id })) setEditing(null);
+    if (await update(mergeEdit(editing, data))) setEditing(null);
   };
 
   const handleGenerate = async (arcType: ArcType) => {
